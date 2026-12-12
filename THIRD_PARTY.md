@@ -26,6 +26,23 @@ only *vendored / copied* code is listed here.
 - **Role:** rope text storage and `RopeDelta` edit model (the base layer of the
   file editor, `PLAN_FILE_EDITOR_ZED.md` §11.3).
 
+## agent-skills kit — skills, personas and eval harness (adapted)
+
+- **Location:** `.agents/skills/`, `.agents/personas/`, `tools/validate-skills.js`,
+  `tools/run-evals.js`, `tools/lib/skill-lint.js`, `evals/` (cases, fixtures, README).
+- **Upstream:** <https://github.com/addyosmani/agent-skills> (the "Agent Skills"
+  catalog and its evaluation harness), via the `omnes-agent` integration kit in
+  `omnes-improvements`.
+- **Upstream revision:** `57d90c8` (`--depth 1`, 2026-12-02).
+- **License:** MIT — Copyright (c) 2025 Addy Osmani.
+- **Local changes:** the Skill Anatomy, Tier-1/Tier-2 tooling and eval-case
+  format are ported and re-pointed at this repository's layout
+  (`skills/<name>/` → `.agents/skills/<name>/`, `scripts/…` → `tools/…`), reduced
+  to the validators that ship here (`validate-skills.js`), and extended with an
+  `omnes-providers-guard` skill plus per-skill `evals/cases/*.json`. Not all
+  upstream skills, commands, hooks or validators are vendored. The full MIT
+  license text is preserved in `THIRD_PARTY_LICENSES/agent-skills-LICENSE`.
+
 ## Zed (reference only)
 
 Parts of the editor design follow the behavior of
