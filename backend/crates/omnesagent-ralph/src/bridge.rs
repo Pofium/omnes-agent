@@ -10,6 +10,7 @@
 use crate::debt::DebtLedger;
 use crate::journal::{FindingRecord, IterationRecord, Journal, JournalError};
 use crate::openspec::OpenSpecWorkspace;
+use crate::optimize::{TrialRecord, TrialStatus};
 use async_trait::async_trait;
 use omnesagent_config::ralph::{BridgePushScope, Ob2hBridgeConfig};
 use serde_json::{json, Value};
@@ -508,6 +509,111 @@ impl Ob2hBridge {
                 .await
             {
                 Ok(_) => report.published += items.len(),
+                Err(_) => report.failed += 1,
+            }
+        }
+
+        transport.shutdown().await;
+        Ok(report)
+    }
+
+    /// Publish discarded optimization trials as `gotcha` findings (Ф-I5.5, ADR-I8).
+    ///
+    /// Ralph Optimize records every trial in `.ralph/runs/<id>/results.tsv`. The
+    /// non-`keep` rows are negative results worth remembering: the next agent must
+    /// not re-walk a dead end. They travel the same Ralph Knowledge Layer path as
+    /// debt (`ralph_start` + `ralph_iteration`) with `kind="gotcha"`, so no
+    /// client-side gotcha table is introduced (ADR-I8).
+    ///
+    /// A disabled bridge or an empty project list is a no-op. The credential guard
+    /// (ADR-O5) drops any trial whose description carries secret-classified
+    /// content, and individual failures are counted, never propagated
+    /// (fail-open, ADR-O3).
+    pub async fn publish_gotchas(
+        &self,
+        trials: &[TrialRecord],
+        slug: &str,
+        run_id: &str,
+        goal: &str,
+    ) -> Result<BridgeReport, BridgeError> {
+        let discarded: Vec<&TrialRecord> = trials
+            .iter()
+            .filter(|trial| trial.status != TrialStatus::Keep)
+            .collect();
+
+        if !self.config.enabled || self.config.projects.is_empty() {
+            return Ok(BridgeReport {
+                skipped: discarded.len(),
+                ..BridgeReport::default()
+            });
+        }
+
+        // Credential guard (ADR-O5): never forward secret-classified trial text.
+        let publishable: Vec<&TrialRecord> = discarded
+            .iter()
+            .copied()
+            .filter(|trial| !carries_credential_class(&trial.description))
+            .collect();
+
+        let mut report = BridgeReport {
+            skipped: discarded.len() - publishable.len(),
+            ..BridgeReport::default()
+        };
+        if publishable.is_empty() {
+            return Ok(report);
+        }
+
+        let findings: Vec<Value> = publishable
+            .iter()
+            .map(|trial| {
+                json!({
+                    "kind": "gotcha",
+                    "content": trial.description,
+                    "meta": {
+                        "commit": trial.commit,
+                        "metric": trial.metric,
+                        "loc_delta": trial.loc_delta,
+                        "status": trial.status.as_str(),
+                        "duration_ms": trial.duration_ms,
+                    },
+                })
+            })
+            .collect();
+
+        let feature_slug = format!("{slug}@{run_id}");
+
+        let mut transport = (self.factory)();
+        self.round_trip(transport.initialize()).await?;
+
+        for project in &self.config.projects {
+            let start = self
+                .round_trip(transport.call_tool(
+                    "ralph_start",
+                    json!({
+                        "project_id": project,
+                        "feature_slug": feature_slug,
+                        "goal": goal,
+                    }),
+                ))
+                .await;
+            let Some(ob2h_run_id) = start.ok().as_deref().and_then(parse_run_id) else {
+                report.failed += 1;
+                continue;
+            };
+
+            match self
+                .round_trip(transport.call_tool(
+                    "ralph_iteration",
+                    json!({
+                        "run_id": ob2h_run_id,
+                        "task_id": "gotcha",
+                        "n": 1,
+                        "findings": findings,
+                    }),
+                ))
+                .await
+            {
+                Ok(_) => report.published += publishable.len(),
                 Err(_) => report.failed += 1,
             }
         }
@@ -1070,6 +1176,103 @@ mod tests {
         };
         let report = bridge
             .publish_debt(&ledger, "test-feature", "run_1", "ship it")
+            .await
+            .unwrap();
+
+        assert_eq!(report, BridgeReport {
+            skipped: 1,
+            ..BridgeReport::default()
+        });
+    }
+
+    // --- Ф-I5.5: discarded optimization trials as gotchas (ADR-I8) -----------
+
+    fn trial(status: TrialStatus, description: &str) -> TrialRecord {
+        TrialRecord {
+            commit: "abcd1234".to_string(),
+            metric: 0.42,
+            duration_ms: 120,
+            loc_delta: 3,
+            status,
+            description: description.to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn publishes_discarded_trials_as_gotchas() {
+        let (saved, mock) = MockTransport::recording();
+        let config = Ob2hBridgeConfig {
+            enabled: true,
+            projects: vec!["omnes-agent".to_string()],
+            ..Ob2hBridgeConfig::default()
+        };
+        let bridge = Ob2hBridge::with_factory(config, Duration::from_secs(1), factory_for(mock));
+
+        let trials = vec![
+            trial(TrialStatus::Keep, "raise score to 0.80"),
+            trial(TrialStatus::Discard, "cache-on-write regressed p95"),
+            trial(TrialStatus::Crash, "broke the evaluator"),
+        ];
+        let report = bridge
+            .publish_gotchas(&trials, "test-feature", "run_1", "ship it")
+            .await
+            .unwrap();
+
+        // Only the non-`keep` trials are published; the kept one is neither
+        // published nor counted as skipped.
+        assert_eq!(report.published, 2);
+        assert_eq!(report.skipped, 0);
+        assert_eq!(report.failed, 0);
+
+        let saved = saved.lock().unwrap();
+        assert_eq!(saved.len(), 2, "expected ralph_start + ralph_iteration");
+
+        let start = saved.iter().find(|a| a.get("feature_slug").is_some()).unwrap();
+        assert_eq!(start["feature_slug"], "test-feature@run_1");
+
+        let iteration = saved
+            .iter()
+            .find(|a| a.get("findings").is_some())
+            .unwrap();
+        assert_eq!(iteration["task_id"], "gotcha");
+        assert_eq!(iteration["run_id"], "rrun_test");
+        let findings = iteration["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), 2);
+        assert!(findings.iter().all(|f| f["kind"] == "gotcha"));
+        assert_eq!(findings[0]["meta"]["status"], "discard");
+        assert_eq!(findings[1]["meta"]["status"], "crash");
+    }
+
+    #[tokio::test]
+    async fn gotcha_with_credentials_is_skipped() {
+        let (saved, mock) = MockTransport::recording();
+        let config = Ob2hBridgeConfig {
+            enabled: true,
+            projects: vec!["omnes-agent".to_string()],
+            ..Ob2hBridgeConfig::default()
+        };
+        let bridge = Ob2hBridge::with_factory(config, Duration::from_secs(1), factory_for(mock));
+
+        let trials = vec![trial(
+            TrialStatus::Discard,
+            "hardcoded encrypted_secret: abc123 into the config",
+        )];
+        let report = bridge
+            .publish_gotchas(&trials, "test-feature", "run_1", "ship it")
+            .await
+            .unwrap();
+
+        assert_eq!(report.published, 0);
+        assert_eq!(report.skipped, 1);
+        assert!(saved.lock().unwrap().is_empty(), "nothing may reach ob2h");
+    }
+
+    #[tokio::test]
+    async fn disabled_bridge_skips_gotcha_export() {
+        let bridge = Ob2hBridge::from_config(Ob2hBridgeConfig::default());
+        let trials = vec![trial(TrialStatus::Discard, "dead end")];
+        let report = bridge
+            .publish_gotchas(&trials, "test-feature", "run_1", "ship it")
             .await
             .unwrap();
 

@@ -17,13 +17,15 @@ use crate::journal::{
 };
 use crate::knowledge::RalphKnowledgeService;
 use crate::openspec::OpenSpecWorkspace;
-use crate::plateau::{compute_failure_fingerprint, is_plateau};
+use crate::plateau::{
+    build_doubt_prompt, compute_failure_fingerprint, escalation_for_plateau, is_plateau,
+};
 use crate::state::{FailureFingerprint, GateDecision, RalphPhase, RalphState};
 use crate::tasks::{Task, TaskList};
 use crate::verdict::auto_verdict;
 use chrono::Utc;
 use omnesagent_config::ralph::{Ob2hBridgeConfig, RalphConfig};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -49,6 +51,56 @@ pub enum DriverError {
     OpenSpec(#[from] crate::openspec::OpenSpecError),
     #[error("Loop stopped: {0}")]
     Stopped(String),
+}
+
+/// Bounded escalations before a repeated plateau halts the run (Ф-I5.3).
+///
+/// The first plateau escalates to a fresh-context adversarial review and gives
+/// the task one more iteration; the second escalates cross-model and then stops.
+const MAX_PLATEAU_ESCALATIONS: usize = 2;
+
+/// Extract the `CONTRACT` section for `task_id` from `tasks.md` (Ф-I5.3).
+///
+/// Returns everything from the task's `## <id>…` heading up to the next `##`
+/// heading. Falls back to the whole document when the heading is absent, so the
+/// reviewer always receives a non-empty contract.
+fn task_contract_section(tasks_md: &str, task_id: &str) -> String {
+    fn heading_matches(line: &str, task_id: &str) -> bool {
+        let Some(rest) = line.strip_prefix("## ") else {
+            return false;
+        };
+        let Some(after) = rest.trim_start().strip_prefix(task_id) else {
+            return false;
+        };
+        after.is_empty()
+            || after.starts_with(':')
+            || after.starts_with(' ')
+            || after.starts_with('\t')
+    }
+
+    let mut captured: Vec<&str> = Vec::new();
+    let mut capturing = false;
+    for line in tasks_md.lines() {
+        if line.starts_with("## ") {
+            if capturing {
+                break;
+            }
+            capturing = heading_matches(line, task_id);
+            if capturing {
+                captured.push(line);
+            }
+            continue;
+        }
+        if capturing {
+            captured.push(line);
+        }
+    }
+
+    if captured.is_empty() {
+        tasks_md.trim().to_string()
+    } else {
+        captured.join("\n").trim().to_string()
+    }
 }
 
 /// Helper to execute the test command and parse outcomes.
@@ -273,6 +325,8 @@ pub async fn drive_loop(
     let mut debt_ledger = DebtLedger::default();
     // Ф8.3: report an unreachable ob2h once per run, not once per iteration.
     let mut lessons_recall_logged = false;
+    // Ф-I5.3: how many times each task has plateaued, to pick the escalation level.
+    let mut plateau_occurrences: HashMap<String, usize> = HashMap::new();
 
     // Apply loop (§7.2)
     while state.phase == RalphPhase::Applying {
@@ -626,9 +680,43 @@ pub async fn drive_loop(
                 .collect();
 
             if is_plateau(&task_fps, config.plateau_window) {
+                // Ф-I5.3: escalate instead of stopping at the first plateau. The
+                // review packet is ARTIFACT (failing diff + failing tests) plus
+                // CONTRACT (the task's tasks.md section) — never the attempt
+                // history, never a CLAIM.
+                let occurrence = {
+                    let counter = plateau_occurrences
+                        .entry(next_task.id.clone())
+                        .or_insert(0);
+                    *counter += 1;
+                    *counter
+                };
+                let level = escalation_for_plateau(occurrence);
+                let contract = task_contract_section(&tasks_md, &next_task.id);
+                let diff = git.diff(None).unwrap_or_default();
+                let prompt = build_doubt_prompt(&diff, &tests.failed_tests, &contract);
+
+                if let Some(ref tx) = event_tx {
+                    let _ = tx.send(RalphEvent::PlateauEscalated {
+                        task: next_task.id.clone(),
+                        occurrence,
+                        level: level.as_str().to_string(),
+                        prompt: prompt.clone(),
+                    });
+                }
+
+                if occurrence < MAX_PLATEAU_ESCALATIONS {
+                    // Bounded retry: the escalated review runs in fresh context
+                    // and the task gets one more iteration to apply its findings.
+                    continue;
+                }
+
                 let reason = format!(
-                    "Plateau reached on task {} with fingerprint {}",
-                    next_task.id, tests.fingerprint
+                    "Plateau reached on task {} with fingerprint {} (after {} escalation(s), level {})",
+                    next_task.id,
+                    tests.fingerprint,
+                    occurrence,
+                    level.as_str()
                 );
                 state.transition_to(RalphPhase::Stopped)?;
                 state.write_atomic(&state_path)?;
@@ -890,5 +978,31 @@ mod tests {
         assert_eq!(f.verdict, "verified");
         assert_eq!(f.symbols, vec!["fn:alpha".to_string()]);
         assert!(f.git_head_sha.is_none());
+    }
+
+    #[test]
+    fn contract_section_extracts_only_the_matching_task() {
+        let tasks_md = "\
+## T-001: First task
+- **done_when:** first passes
+
+## T-002: Second task
+- **done_when:** second passes
+";
+        let section = task_contract_section(tasks_md, "T-001");
+        assert!(section.starts_with("## T-001: First task"));
+        assert!(section.contains("first passes"));
+        assert!(!section.contains("Second task"));
+
+        let second = task_contract_section(tasks_md, "T-002");
+        assert!(second.starts_with("## T-002: Second task"));
+        assert!(second.contains("second passes"));
+        assert!(!second.contains("First task"));
+    }
+
+    #[test]
+    fn contract_section_falls_back_to_whole_document() {
+        let tasks_md = "no headings here";
+        assert_eq!(task_contract_section(tasks_md, "T-404"), "no headings here");
     }
 }

@@ -142,4 +142,32 @@ impl<'a> GitRepo<'a> {
         self.run_git(&["clean", "-fd"])?;
         Ok(())
     }
+
+    /// Stage every change (tracked and untracked) so it appears in `diff(None)`.
+    ///
+    /// Used by Ralph Optimize to measure the full candidate, including new files.
+    pub fn stage_all(&self) -> Result<(), GitError> {
+        self.run_git(&["add", "-A"])?;
+        Ok(())
+    }
+
+    /// Stage the working tree and commit it with a free-form message.
+    ///
+    /// Used for Ralph Optimize experiment commits (`exp: <hypothesis>`), whose
+    /// message does not follow the iteration commit format.
+    pub fn commit_experiment(&self, message: &str) -> Result<String, GitError> {
+        self.stage_all()?;
+        self.run_git(&["commit", "-m", message])?;
+        self.rev_parse_head()
+    }
+
+    /// Hard-reset the working tree to `sha`, removing tracked changes and any
+    /// untracked files, so a discarded optimize candidate leaves no trace.
+    ///
+    /// Ignored paths (e.g. `.ralph/` run artifacts) are preserved.
+    pub fn reset_hard(&self, sha: &str) -> Result<(), GitError> {
+        self.run_git(&["reset", "--hard", sha])?;
+        self.run_git(&["clean", "-fd"])?;
+        Ok(())
+    }
 }

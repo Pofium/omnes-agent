@@ -26,6 +26,8 @@ data/*
 !data/.gitkeep
 .omnes/
 backend/.omnes/
+# Ralph Optimize run artifacts (Ф-I5.1): results.tsv and per-step logs are local.
+.ralph/
 logs/
 *.log
 *.db
@@ -41,6 +43,11 @@ dist/
 *.apk
 
 # ==========================================
+# Skill Eval Results
+# ==========================================
+evals/results/
+
+# ==========================================
 # IDE & Agent Configs
 # ==========================================
 .codegraph/
@@ -54,3 +61,4 @@ out.txt
 err.txt
 .mimosa/
 .antigravity/
+.qoder/

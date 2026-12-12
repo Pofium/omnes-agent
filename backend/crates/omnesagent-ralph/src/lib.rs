@@ -6,6 +6,7 @@
 pub mod approval;
 pub mod ast;
 pub mod bridge;
+pub mod constraints;
 pub mod debt;
 pub mod events;
 pub mod executor;
@@ -15,6 +16,7 @@ pub mod knowledge;
 pub mod loop_driver;
 pub mod minimality;
 pub mod openspec;
+pub mod optimize;
 pub mod plateau;
 pub mod state;
 pub mod tasks;

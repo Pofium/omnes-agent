@@ -1,9 +1,11 @@
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
-use std::process::Output;
+use std::process::{Output, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 /// Environment variables coding CLI subprocesses may inherit after the
@@ -48,6 +50,10 @@ pub struct CodingCliCommand {
     pub runtime_env_keys: Vec<OsString>,
     pub working_dir: PathBuf,
     pub timeout_secs: u64,
+    /// Bytes delivered to the child's stdin (ADR-I5). Prompts travel here,
+    /// never through argv, so multi-line and artifact-sized text needs no
+    /// shell quoting and cannot be re-interpreted as flags.
+    pub stdin: Option<Vec<u8>>,
 }
 
 impl CodingCliCommand {
@@ -59,6 +65,7 @@ impl CodingCliCommand {
             runtime_env_keys: Vec::new(),
             working_dir,
             timeout_secs,
+            stdin: None,
         }
     }
 
@@ -87,6 +94,87 @@ impl CodingCliCommand {
             self.runtime_env_keys.push(key);
         }
         self
+    }
+
+    /// Deliver `bytes` on the child's stdin (ADR-I5).
+    pub fn stdin(&mut self, bytes: impl Into<Vec<u8>>) -> &mut Self {
+        self.stdin = Some(bytes.into());
+        self
+    }
+}
+
+/// Cross-model coding CLI adapters sharing one prompt-on-stdin contract (ADR-I5).
+///
+/// Every variant is expressed on top of [`CodingCliCommand`]: the static argv
+/// carries only flags, and the prompt is attached to `stdin`. This keeps a
+/// multi-line or artifact-sized prompt out of the argv lane, where it could be
+/// truncated by an OS argument-length limit or mis-parsed as a flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExternalCliKind {
+    /// Google Gemini CLI (`gemini`).
+    GeminiCli,
+    /// Antigravity `agy` runner.
+    AntigravityAgy,
+    /// `gemini-api` CLI (api-key driven Gemini).
+    GeminiApiCli,
+    /// OpenAI Codex CLI (`codex exec`).
+    Codex,
+    /// Anthropic Claude Code (`claude -p`).
+    Claude,
+    /// OpenCode CLI (`opencode run`).
+    OpenCode,
+}
+
+impl ExternalCliKind {
+    /// Executable name resolved on the host PATH.
+    pub fn program(self) -> &'static str {
+        match self {
+            ExternalCliKind::GeminiCli => "gemini",
+            ExternalCliKind::AntigravityAgy => "agy",
+            ExternalCliKind::GeminiApiCli => "gemini-api",
+            ExternalCliKind::Codex => "codex",
+            ExternalCliKind::Claude => "claude",
+            ExternalCliKind::OpenCode => "opencode",
+        }
+    }
+
+    /// Static argv. The prompt is deliberately absent (ADR-I5).
+    pub fn args(self) -> &'static [&'static str] {
+        match self {
+            ExternalCliKind::GeminiCli => &["--output-format", "stream-json"],
+            ExternalCliKind::AntigravityAgy => &[],
+            ExternalCliKind::GeminiApiCli => &["--output-format", "stream-json"],
+            // `-` makes `codex exec` read the prompt from stdin.
+            ExternalCliKind::Codex => &["exec", "-"],
+            // `claude -p` reads the prompt from stdin when no value follows.
+            ExternalCliKind::Claude => &["-p", "--output-format", "stream-json"],
+            ExternalCliKind::OpenCode => &["run"],
+        }
+    }
+
+    /// Whether this adapter can emit machine-readable `stream-json` output.
+    pub fn supports_stream_json(self) -> bool {
+        matches!(
+            self,
+            ExternalCliKind::GeminiCli
+                | ExternalCliKind::GeminiApiCli
+                | ExternalCliKind::Codex
+                | ExternalCliKind::Claude
+        )
+    }
+
+    /// Build a command that delivers `prompt` on stdin (ADR-I5).
+    pub fn build_command(
+        self,
+        prompt: &str,
+        working_dir: PathBuf,
+        timeout_secs: u64,
+    ) -> CodingCliCommand {
+        let mut command = CodingCliCommand::new(self.program(), working_dir, timeout_secs);
+        command.args(self.args());
+        command.stdin(prompt.as_bytes().to_vec());
+        command
     }
 }
 
@@ -125,11 +213,36 @@ impl CodingCliExecutor for DirectCodingCliExecutor {
         }
         process.current_dir(command.working_dir);
         process.kill_on_drop(true);
+        process.stdout(Stdio::piped()).stderr(Stdio::piped());
 
-        tokio::time::timeout(Duration::from_secs(command.timeout_secs), process.output())
-            .await
-            .map_err(|_| CodingCliExecutionError::Timeout)?
-            .map_err(CodingCliExecutionError::Io)
+        // ADR-I5: the prompt is written to stdin, never placed in argv.
+        let stdin_bytes = command.stdin;
+        if stdin_bytes.is_some() {
+            process.stdin(Stdio::piped());
+        } else {
+            process.stdin(Stdio::null());
+        }
+
+        let mut child = process.spawn()?;
+
+        if let Some(bytes) = stdin_bytes {
+            if let Some(mut child_stdin) = child.stdin.take() {
+                // Write from a detached task so a child that never reads stdin
+                // cannot deadlock the wait below; a broken pipe is ignored.
+                tokio::spawn(async move {
+                    let _ = child_stdin.write_all(&bytes).await;
+                    let _ = child_stdin.shutdown().await;
+                });
+            }
+        }
+
+        tokio::time::timeout(
+            Duration::from_secs(command.timeout_secs),
+            child.wait_with_output(),
+        )
+        .await
+        .map_err(|_| CodingCliExecutionError::Timeout)?
+        .map_err(CodingCliExecutionError::Io)
     }
 }
 
@@ -588,6 +701,85 @@ mod tests {
                 "USERNAME",
             ],
             "coding CLI subprocess inheritance must remain an explicit security allowlist"
+        );
+    }
+
+    #[test]
+    fn external_cli_kind_delivers_prompt_on_stdin_never_argv() {
+        // Multi-line and dash-prefixed text must survive without shell quoting.
+        let prompt = "first line\nsecond --flag line\ngit commit -m \"x\"\n";
+        for kind in [
+            ExternalCliKind::GeminiCli,
+            ExternalCliKind::AntigravityAgy,
+            ExternalCliKind::GeminiApiCli,
+            ExternalCliKind::Codex,
+            ExternalCliKind::Claude,
+            ExternalCliKind::OpenCode,
+        ] {
+            let command = kind.build_command(prompt, PathBuf::from("."), 10);
+            assert_eq!(
+                command.stdin.as_deref(),
+                Some(prompt.as_bytes()),
+                "{kind:?} must carry the whole prompt on stdin"
+            );
+            for arg in &command.args {
+                let arg = arg.to_string_lossy();
+                assert!(
+                    !arg.contains("first line") && !arg.contains("--flag"),
+                    "{kind:?} leaked prompt text into argv: {arg:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn external_cli_kind_reports_program_and_stream_json_support() {
+        assert_eq!(ExternalCliKind::GeminiCli.program(), "gemini");
+        assert_eq!(ExternalCliKind::Codex.program(), "codex");
+        assert_eq!(ExternalCliKind::Claude.program(), "claude");
+        assert_eq!(ExternalCliKind::OpenCode.program(), "opencode");
+
+        assert!(ExternalCliKind::GeminiCli.supports_stream_json());
+        assert!(ExternalCliKind::Codex.supports_stream_json());
+        assert!(!ExternalCliKind::OpenCode.supports_stream_json());
+        assert!(!ExternalCliKind::AntigravityAgy.supports_stream_json());
+
+        // Codex reads the prompt from stdin via the `-` sentinel.
+        assert_eq!(ExternalCliKind::Codex.args(), &["exec", "-"]);
+    }
+
+    #[tokio::test]
+    #[cfg(not(target_os = "windows"))]
+    async fn direct_executor_writes_prompt_to_child_stdin() {
+        let prompt = "multi\nline\nprompt\n";
+        let mut command = CodingCliCommand::new("cat", std::env::temp_dir(), 10);
+        command.stdin(prompt.as_bytes().to_vec());
+        add_coding_cli_env(&mut command, &[]);
+
+        let output = DirectCodingCliExecutor
+            .output(command)
+            .await
+            .expect("cat should echo stdin");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), prompt);
+    }
+
+    #[tokio::test]
+    #[cfg(target_os = "windows")]
+    async fn direct_executor_writes_prompt_to_child_stdin() {
+        let comspec = std::env::var_os("COMSPEC").expect("Windows should define COMSPEC");
+        let mut command = CodingCliCommand::new(comspec, std::env::temp_dir(), 10);
+        command.args(["/d", "/c", "more"]);
+        command.stdin(b"multi\nline\nprompt\n".to_vec());
+        add_coding_cli_env(&mut command, &[]);
+
+        let output = DirectCodingCliExecutor
+            .output(command)
+            .await
+            .expect("cmd.exe should relay stdin");
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            text.contains("multi") && text.contains("prompt"),
+            "stdin did not reach the child: {text:?}"
         );
     }
 }

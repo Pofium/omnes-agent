@@ -51,4 +51,14 @@ pub enum RalphEvent {
         slug: String,
         manual_commits_detected: bool,
     },
+    /// A task hit a failure plateau and was escalated into a doubt-driven review
+    /// (Ф-I5.3). `level` is `fresh_context` or `cross_model`; `prompt` is the
+    /// ARTIFACT + CONTRACT packet the host dispatches to a fresh-context (or
+    /// cross-model) reviewer.
+    PlateauEscalated {
+        task: String,
+        occurrence: usize,
+        level: String,
+        prompt: String,
+    },
 }

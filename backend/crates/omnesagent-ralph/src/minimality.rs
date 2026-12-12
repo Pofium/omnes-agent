@@ -104,6 +104,48 @@ impl DeleteList {
     }
 }
 
+/// Net line-of-code delta of a unified diff: lines added minus lines removed.
+///
+/// `+++`/`---` file headers are skipped (a deletion still names its file), but
+/// inside a hunk every line is content, so an added `+++i` or removed `--- x`
+/// is counted as a real change. A negative result means the change deleted more
+/// than it added — the Simplicity Criterion's notion of "simpler" (Ф-I5.2).
+///
+/// Callers compute it on the diff *after* [`DeleteList::sanitize_carve_outs`],
+/// so a removed security boundary never registers as a simplification.
+pub fn loc_delta(diff: &str) -> i64 {
+    let mut added: i64 = 0;
+    let mut removed: i64 = 0;
+    let mut in_header = false;
+
+    for line in diff.lines() {
+        if line.starts_with("diff ") || line.starts_with("index ") {
+            in_header = true;
+            continue;
+        }
+        if line.starts_with("@@") {
+            in_header = false;
+            continue;
+        }
+        if in_header && (line.starts_with("+++ ") || line.starts_with("--- ")) {
+            continue;
+        }
+        if line.starts_with('+') {
+            added += 1;
+        } else if line.starts_with('-') {
+            removed += 1;
+        }
+    }
+
+    added - removed
+}
+
+/// Simplicity Criterion tie-break (Ф-I5.2): when two candidates tie on the
+/// primary metric, the strictly simpler one — the smaller `loc_delta` — wins.
+pub fn simplicity_prefers_candidate(incumbent_loc_delta: i64, candidate_loc_delta: i64) -> bool {
+    candidate_loc_delta < incumbent_loc_delta
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,5 +194,45 @@ mod tests {
 
         let content = std::fs::read_to_string(&file_path).unwrap();
         assert_eq!(content, "line1\nline3\n");
+    }
+
+    #[test]
+    fn loc_delta_counts_added_minus_removed_and_skips_headers() {
+        let diff = "\
+diff --git a/src/lib.rs b/src/lib.rs
+index 111..222 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,3 +1,3 @@
+ context line
+-removed one
+-removed two
++added one
+";
+        // Two removed, one added -> -1 (net deletion).
+        assert_eq!(loc_delta(diff), -1);
+    }
+
+    #[test]
+    fn loc_delta_treats_hunk_content_that_looks_like_a_header_as_a_change() {
+        // Inside a hunk `+++i` is an added line, not a file header.
+        let diff = "\
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,1 +1,1 @@
+-++i
++++i
+";
+        assert_eq!(loc_delta(diff), 0);
+    }
+
+    #[test]
+    fn simplicity_tiebreak_prefers_the_net_deletion() {
+        // Equal metric: the smaller loc_delta (net deletion) is simpler.
+        assert!(simplicity_prefers_candidate(10, -3));
+        assert!(simplicity_prefers_candidate(0, -1));
+        assert!(!simplicity_prefers_candidate(-3, -3));
+        assert!(!simplicity_prefers_candidate(-3, 2));
     }
 }
