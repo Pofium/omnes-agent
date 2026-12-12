@@ -6,6 +6,7 @@ use super::outcome::is_tool_loop_cancelled;
 use crate::agent::history::estimate_history_tokens;
 use crate::agent::history_trim::trim_to_recent_turns;
 use crate::observability::{Observer, ObserverEvent};
+use omnesagent_compression::{collect_state_candidates, render_resume_state};
 use std::time::Instant;
 use omnesagent_providers::ChatMessage;
 
@@ -79,6 +80,12 @@ pub(crate) async fn try_recover_context_overflow(
         // pair, never silently shrinks a result. Whole turns or nothing.
         let tokens_now = estimate_history_tokens(history);
         let budget = tokens_now.saturating_mul(2) / 3;
+        // I3.3: render the Budgeted Greedy resume-state from the history that
+        // is about to be trimmed, so the most valuable facts (open errors, the
+        // standing request, edited files, indexed sources) survive the drop.
+        // Oversized facts pointer-fallback to the CCR store — no LLM involved.
+        let resume_state =
+            render_resume_state(&collect_state_candidates(history), &super::global_ccr_store());
         let owned = std::mem::take(history);
         let result = trim_to_recent_turns(owned, budget);
         let trimmed = result.trimmed;
@@ -102,6 +109,11 @@ pub(crate) async fn try_recover_context_overflow(
                 .take_while(|m| m.role == "system")
                 .count();
             recovered_history.insert(system_count, crate::agent::history_trim::breadcrumb());
+            // I3.3: pin the resume-state right after the breadcrumb so the
+            // model recovers the dropped facts without replaying the turns.
+            if !resume_state.is_empty() {
+                recovered_history.insert(system_count + 1, ChatMessage::user(resume_state.clone()));
+            }
         }
         *history = recovered_history;
         if trimmed {
@@ -458,6 +470,56 @@ mod tests {
             }
             other => panic!("expected HistoryTrimmed, got {other:?}"),
         }
+    }
+
+    /// I3.3: a forced trim must pin a Budgeted Greedy resume-state carrying the
+    /// most valuable dropped facts (the standing request and the open tool
+    /// error), so the model recovers them without replaying the turns.
+    #[tokio::test]
+    async fn recovery_pins_a_resume_state_of_dropped_facts() {
+        let big = "x".repeat(4000);
+        let assistant_edit = serde_json::json!({
+            "content": "",
+            "tool_calls": [{"id": "c1", "name": "file_edit", "arguments": "{\"path\":\"policy.rs\"}"}],
+        })
+        .to_string();
+        let tool_error = serde_json::json!({
+            "tool_call_id": "c2",
+            "content": "error: compile failed in build.rs",
+        })
+        .to_string();
+        let mut history = vec![
+            ChatMessage::system("system"),
+            ChatMessage::user(format!("please fix the build {big}").as_str()),
+            ChatMessage::assistant("working on it"),
+            ChatMessage::assistant(assistant_edit),
+            ChatMessage::tool(tool_error),
+            ChatMessage::assistant(format!("reply {big}").as_str()),
+            ChatMessage::user(format!("still failing {big}").as_str()),
+            ChatMessage::assistant("looking"),
+        ];
+        let err = anyhow::Error::msg("maximum context length exceeded");
+        let observer = NoopObserver;
+
+        let recovered = try_recover_context_overflow(
+            &mut history,
+            &err,
+            1,
+            None,
+            None,
+            &observer,
+            32_000,
+        )
+        .await;
+        assert!(recovered, "an overflowing history must trim and recover");
+        let state = history
+            .iter()
+            .find(|m| m.content.starts_with("[resume_state]"))
+            .expect("recovery must pin a resume-state message");
+        assert!(state.content.contains("[toolerr]"), "open error must survive");
+        assert!(state.content.contains("[edit]"), "edited file must survive");
+        assert!(state.content.contains("[prompt]"), "standing request must survive");
+        assert!(state.content.ends_with("[/resume_state]"));
     }
 
     #[tokio::test]

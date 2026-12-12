@@ -1,6 +1,12 @@
 //! Results collection: build per-tool outputs (with receipts and truncation),
 //! feed the pattern-based loop detector, and run the time-gated
 //! identical-output abort.
+//!
+//! Tool output is squeezed by the process-global compressor before it reaches
+//! history. When that compression offloads oversized content it leaves a
+//! `<<ccr:{hash} ...>>` marker in place of the payload and stores the payload
+//! in [`global_ccr_store`], which the read-only `ccr_search` / `ccr_retrieve`
+//! tools expose back to the model.
 
 use crate::agent::history::{
     append_or_merge_system_message, canonicalize_tool_result_media_markers_for,
@@ -9,6 +15,7 @@ use crate::agent::history::{
 use crate::agent::loop_detector::LoopDetector;
 use crate::agent::tool_execution::ToolExecutionOutcome;
 use anyhow::Result;
+use omnesagent_compression::LostBetTracker;
 use std::collections::HashSet;
 use std::fmt::Write;
 use std::sync::Mutex;
@@ -19,6 +26,45 @@ use omnesagent_tool_call_parser::ParsedToolCall;
 
 static GLOBAL_COMPRESSOR: std::sync::LazyLock<omnesagent_compression::TokenCompressor> =
     std::sync::LazyLock::new(omnesagent_compression::TokenCompressor::default);
+
+/// Process-global lost-bet memory (Ф-I3, I3.1).
+///
+/// A *bet* is placed whenever compression offloads a tool output to a
+/// `<<ccr:{hash} ...>>` marker; it is *lost* when the model pays to recover
+/// that hash (`ccr_search` / `ccr_retrieve`) within a couple of rounds. A lost
+/// bet raises that tool's own compression limits for the rest of the session,
+/// so its next output survives intact instead of being offloaded again. Like
+/// the CCR store it reads back from, this lives for the process — the desktop
+/// session boundary — not per turn loop.
+static LOST_BETS: std::sync::LazyLock<Mutex<LostBetTracker>> =
+    std::sync::LazyLock::new(|| Mutex::new(LostBetTracker::new()));
+
+/// Locks the process-global lost-bet tracker, recovering from a poisoned lock
+/// (a panicking tool call must not disable the adaptation for the session).
+fn lock_lost_bets() -> std::sync::MutexGuard<'static, LostBetTracker> {
+    LOST_BETS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Re-baselines the in-flight bets at the start of a new turn loop (the raised
+/// limits earned earlier this session persist — see [`LostBetTracker::reset_pending`]).
+pub(crate) fn reset_lost_bet_pending() {
+    lock_lost_bets().reset_pending();
+}
+
+/// The tools whose execution means the model recovered offloaded content.
+fn is_ccr_retrieval_tool(name: &str) -> bool {
+    name == "ccr_search" || name == "ccr_retrieve"
+}
+
+/// Handle to the process-global CCR store.
+///
+/// The compression layer offloads oversized tool output into this store and
+/// leaves a `<<ccr:{hash} ...>>` marker in the prompt; the internal
+/// `ccr_search`/`ccr_retrieve` tools read it back on demand. `CcrStore` clones
+/// are cheap and share the same underlying entries.
+pub(crate) fn global_ccr_store() -> omnesagent_compression::CcrStore {
+    GLOBAL_COMPRESSOR.ccr.clone()
+}
 
 /// One round's collected tool results.
 pub(crate) struct CollectedResults {
@@ -48,10 +94,45 @@ pub(crate) fn collect_tool_results(
     iteration: usize,
     turn_id: &str,
     compression_policy: &omnesagent_compression::CompressionPolicy,
+    gate_decisions: &[Option<bool>],
 ) -> Result<CollectedResults> {
     let mut tool_results = String::new();
     let mut individual_results: Vec<(Option<String>, String)> = Vec::new();
     let mut detection_relevant_output = String::new();
+    // The most recent user instruction drives relevance-aware compaction, so
+    // prompt-relevant lines survive truncation of large tool output.
+    let last_user_prompt = history
+        .iter()
+        .rev()
+        .find(|message| message.role == "user" && !message.is_pruned_context_separator())
+        .map(|message| message.content.clone());
+
+    // I3.1: settle any CCR retrieval *before* this round's compressions, so a
+    // hash the model fetched is matched against earlier bets — not against the
+    // bets we are about to place this very round.
+    let round = u64::try_from(iteration).unwrap_or(u64::MAX);
+    let saw_ccr_retrieval = ordered_results
+        .iter()
+        .any(|entry| entry.as_ref().is_some_and(|(name, _, _)| is_ccr_retrieval_tool(name)));
+    if saw_ccr_retrieval {
+        let lost = lock_lost_bets().observe_retrieval(round);
+        if !lost.is_empty() {
+            ::omnesagent_log::record!(
+                DEBUG,
+                ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Note)
+                    .with_category(::omnesagent_log::EventCategory::Tool)
+                    .with_outcome(::omnesagent_log::EventOutcome::Unknown)
+                    .with_attrs(::serde_json::json!({
+                        "lost_bets": lost,
+                        "round": round,
+                        "trace_id": turn_id,
+                    })),
+                "compression lost bet: the model recovered offloaded output, raising that \
+                 tool's compression limits for the rest of the session"
+            );
+        }
+    }
+
     // Use enumerate *before* filter_map so result_index stays aligned with
     // tool_calls even when some ordered_results entries are None.
     for (result_index, (tool_name, tool_call_id, outcome)) in ordered_results
@@ -130,9 +211,38 @@ pub(crate) fn collect_tool_results(
 
         // Native in-process token compression (SmartCrusher + Deduplication +
         // family tuning), narrowed by the turn's classified intent — the
-        // policy is resolved once per turn in `run_tool_call_loop`.
-        let compressed =
-            GLOBAL_COMPRESSOR.compress_tool_output(&canonical_output, compression_policy);
+        // policy is resolved once per turn in `run_tool_call_loop`. Offloaded
+        // content stays recoverable via the `<<ccr:{hash}>>` marker + the
+        // `ccr_search` / `ccr_retrieve` tools.
+        //
+        // I3.1: the tool's own limits adapt to its lost-bet history, so a tool
+        // whose offload the model had to recover is compressed less aggressively
+        // for the rest of the session.
+        //
+        // I3.4: the optional System One gate may have ruled this mid-sized
+        // output worth keeping whole. Only a `Some(false)` verdict skips
+        // compression; anything else (no gate, outside the 4-32 KiB band, S1
+        // unavailable) compresses exactly as before.
+        let keep_whole = matches!(gate_decisions.get(result_index), Some(Some(false)));
+        let compressed = if keep_whole {
+            canonical_output
+        } else {
+            let (max_json_rows, max_log_lines) = {
+                let bets = lock_lost_bets();
+                (bets.json_rows_for(&tool_name), bets.log_lines_for(&tool_name))
+            };
+            GLOBAL_COMPRESSOR.compress_tool_output_with_limits(
+                &canonical_output,
+                compression_policy,
+                last_user_prompt.as_deref(),
+                max_json_rows,
+                max_log_lines,
+            )
+        };
+        // A `<<ccr:..>>` marker means the bytes were offloaded: that is the bet.
+        if compressed.contains("<<ccr:") {
+            lock_lost_bets().note_bet(&tool_name, round);
+        }
 
         let mut result_output = truncate_tool_result(&compressed, max_tool_result_chars);
         // Append HMAC receipt to tool result when receipts are enabled
@@ -279,6 +389,7 @@ mod tests {
             0,
             "turn-test",
             &omnesagent_compression::CompressionPolicy::default(),
+            &[],
         )
     }
 
@@ -337,6 +448,7 @@ mod tests {
                 iteration,
                 "turn-test",
                 &omnesagent_compression::CompressionPolicy::default(),
+                &[],
             )?;
             check_identical_output_abort(
                 &collected.detection_relevant_output,
