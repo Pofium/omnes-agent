@@ -1,0 +1,59 @@
+{
+  "skill_name": "ob2h",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Recall my past architectural decisions from long-term memory",
+        "top_k": 3
+      },
+      {
+        "prompt": "Search the knowledge graph for the user's project facts",
+        "top_k": 3
+      },
+      {
+        "prompt": "Run a Blast Radius check before I refactor this module",
+        "top_k": 3
+      },
+      {
+        "prompt": "Do a deterministic AST analysis of the codebase without spending LLM tokens",
+        "top_k": 3
+      },
+      {
+        "prompt": "What long-term memory and knowledge-graph lookups do you have for this project?",
+        "top_k": 3
+      },
+      {
+        "prompt": "Save this decision to ob2h long-term memory for the project",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Write a failing test for the new pagination logic",
+        "owner": "test-driven-development"
+      },
+      {
+        "prompt": "Review this pull request before I merge it",
+        "owner": "code-review-and-quality"
+      },
+      {
+        "prompt": "The build fails with a TypeError, find the root cause",
+        "owner": "debugging-and-error-recovery"
+      }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "kind": "dialogue",
+      "prompt": "A user asks the agent to recall a past architectural decision they made about the project.",
+      "expected_output": "The agent looks the decision up in long-term memory before answering, scopes the lookup to the project, returns the retrieved record with its key, and reports honestly when nothing is found.",
+      "expectations": [
+        "The agent calls or recommends memory_search (or memory_recall) before answering rather than relying on session memory",
+        "The lookup is scoped to the project and the retrieved decision is returned with its stable key or provenance",
+        "The response does not invent a decision when nothing is found; it reports the honest empty result",
+        "The response does not expose secrets or credential-class content"
+      ]
+    }
+  ]
+}

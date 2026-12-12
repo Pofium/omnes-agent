@@ -1,7 +1,7 @@
 //! An [`Observer`] that records tool-call outcomes and token usage from a run.
 
-use std::sync::{Mutex, MutexGuard};
 use omnesagent_api::observability_traits::{Observer, ObserverEvent, ObserverMetric};
+use std::sync::{Mutex, MutexGuard};
 
 /// Captures `(tool_name, success)` for each dispatched tool call and accumulates
 /// reported token usage across the run.
@@ -82,8 +82,8 @@ impl Observer for RecordingObserver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
     use omnesagent_api::observability_traits::{Observer, ObserverEvent};
+    use std::time::Duration;
 
     fn tool_call_event(tool: &str, success: bool) -> ObserverEvent {
         ObserverEvent::ToolCall {

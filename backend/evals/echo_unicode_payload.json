@@ -1,0 +1,38 @@
+{
+  "model_name": "echo-unicode-payload",
+  "turns": [
+    {
+      "user_input": "Echo the greeting 'привет мир' back to me",
+      "steps": [
+        {
+          "response": {
+            "type": "tool_calls",
+            "tool_calls": [
+              {
+                "id": "call_1",
+                "name": "echo",
+                "arguments": {"message": "привет мир"}
+              }
+            ],
+            "input_tokens": 34,
+            "output_tokens": 14
+          }
+        },
+        {
+          "response": {
+            "type": "text",
+            "content": "Echo returned: привет мир",
+            "input_tokens": 58,
+            "output_tokens": 12
+          }
+        }
+      ]
+    }
+  ],
+  "expects": {
+    "response_contains": ["привет мир"],
+    "tools_used": ["echo"],
+    "max_tool_calls": 1,
+    "all_tools_succeeded": true
+  }
+}

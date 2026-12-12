@@ -22,6 +22,12 @@ omnesagent eval run --suite evals --format json
 Exits non-zero if any case fails, so it can gate CI. `--mode live` is reserved for
 a later phase and currently returns a clear error.
 
+A fixture that fails to parse is reported as a failing case (`run error: parsing
+trace fixture …`) rather than aborting the whole suite — healthy neighbours still
+run and appear in the report. Table statuses are ASCII (`[OK]`/`[FAIL]`) so reports
+survive legacy console codepages, and both renderings carry the run context
+(suite dir, mode) plus per-case token usage and duration.
+
 ## Case format
 
 A case is a JSON trace fixture: scripted LLM response steps per turn, plus
@@ -59,11 +65,13 @@ sandboxed tool registry for live evals is a later phase.
 
 ## Library shape
 
-- `case` — the `LlmTrace` fixture format + suite loading.
+- `case` — the `LlmTrace` fixture format + suite loading (`load_suite`, and
+  `load_suite_lenient` which collects per-file parse errors instead of aborting).
 - `replay::TraceLlmProvider` — a `ModelProvider` that replays trace steps in FIFO order.
 - `tools` — deterministic built-in tools the replay agent can dispatch.
 - `observer::RecordingObserver` — captures tool-call outcomes and token usage.
 - `grader` — non-panicking `GradeResult` checks (the `Grader` trait is the
   extension point for side-effect/budget/LLM-judge graders in later phases).
-- `runner` — builds an isolated agent per case, drives it, grades it.
-- `report` — pass/fail aggregation, table + JSON rendering.
+- `runner` — builds an isolated agent per case, drives it, grades it, and stamps
+  per-case tokens/duration into the report.
+- `report` — pass/fail aggregation, table + JSON rendering (run context + usage included).

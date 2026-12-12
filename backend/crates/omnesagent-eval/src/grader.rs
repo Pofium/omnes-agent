@@ -2,6 +2,7 @@
 
 use crate::case::TraceExpects;
 use crate::record::RunRecord;
+use omnesagent_skill_routing::{Catalog, Collision, CollisionLevel, RankedSkill, SkillDescription};
 use serde::Serialize;
 
 /// The outcome of a single check.
@@ -148,6 +149,130 @@ pub fn evaluate_expects(expects: &TraceExpects, run: &RunRecord) -> Vec<GradeRes
     out
 }
 
+/// Tier-2 lexical routing grader over a skill catalog.
+///
+/// It is deterministic and offline by design (ADR-I4): no network, no
+/// embeddings, no model calls. That is what lets it gate CI *and* the
+/// self-authoring `SkillCreator` path without a provider in the loop.
+pub struct SkillRoutingGrader {
+    catalog: Catalog,
+}
+
+impl SkillRoutingGrader {
+    /// Build the grader from every skill's routing identity.
+    pub fn new(skills: &[SkillDescription]) -> Self {
+        Self {
+            catalog: omnesagent_skill_routing::build_catalog(skills),
+        }
+    }
+
+    /// Every description pair at or above the warning threshold.
+    pub fn check_collisions(&self) -> Vec<Collision> {
+        self.catalog.collisions()
+    }
+
+    /// Cosine similarity between two skills' descriptions (`0.0` if a name is
+    /// unknown).
+    pub fn similarity(&self, left: &str, right: &str) -> f64 {
+        self.catalog.similarity(left, right)
+    }
+
+    /// Rank every skill against `prompt`, best score first.
+    pub fn rank(&self, prompt: &str) -> Vec<RankedSkill> {
+        self.catalog.rank(prompt)
+    }
+
+    /// Grade the catalog itself: an `>= COLLISION_ERROR` pair is a failed check;
+    /// a warning-level overlap is a passing check that still surfaces in the
+    /// report detail so drift is visible without failing the suite.
+    pub fn grade_catalog(&self) -> Vec<GradeResult> {
+        self.check_collisions()
+            .into_iter()
+            .map(|c| {
+                let passed = c.level != CollisionLevel::Error;
+                GradeResult::new(
+                    format!("collision({:?}, {:?})", c.left, c.right),
+                    passed,
+                    format!("{:.0}% similar", c.similarity * 100.0),
+                )
+            })
+            .collect()
+    }
+}
+
+/// Ratchet over positive trigger prompts: fails when the share of prompts whose
+/// own skill ranks #1 (with a non-zero score) drops below a fixed CI baseline
+/// supplied as `--min-rank1 <pct>`.
+#[derive(Debug, Clone)]
+pub struct Rank1Ratchet {
+    min_rank1_pct: f64,
+    positives: usize,
+    rank1: usize,
+}
+
+impl Rank1Ratchet {
+    pub fn new(min_rank1_pct: f64) -> Self {
+        Self {
+            min_rank1_pct,
+            positives: 0,
+            rank1: 0,
+        }
+    }
+
+    /// Record one positive trigger prompt. Returns the 1-based rank of the
+    /// expected skill (`0` when it shares no vocabulary with the prompt).
+    pub fn observe(&mut self, grader: &SkillRoutingGrader, prompt: &str, expected: &str) -> usize {
+        self.positives += 1;
+        let ranked = grader.rank(prompt);
+        match ranked.iter().position(|r| r.name == expected) {
+            Some(idx) if ranked[idx].score > 0.0 => {
+                if idx == 0 {
+                    self.rank1 += 1;
+                }
+                idx + 1
+            }
+            _ => 0,
+        }
+    }
+
+    pub fn positives(&self) -> usize {
+        self.positives
+    }
+
+    pub fn rank1(&self) -> usize {
+        self.rank1
+    }
+
+    /// Share of positive prompts that rank their skill first, as a percentage.
+    pub fn rate_pct(&self) -> f64 {
+        if self.positives == 0 {
+            0.0
+        } else {
+            (self.rank1 as f64 / self.positives as f64) * 100.0
+        }
+    }
+
+    /// Whether the observed rate meets the baseline. An empty suite fails (CI
+    /// must not pass on zero coverage).
+    pub fn passes(&self) -> bool {
+        self.positives > 0 && self.rate_pct() >= self.min_rank1_pct
+    }
+
+    /// The ratchet as a single [`GradeResult`].
+    pub fn grade(&self) -> GradeResult {
+        GradeResult::new(
+            format!("min_rank1({:.0})", self.min_rank1_pct),
+            self.passes(),
+            format!(
+                "rank-1 rate {:.0}% ({}/{})",
+                self.rate_pct(),
+                self.rank1,
+                self.positives
+            ),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,5 +384,68 @@ mod tests {
         assert!(out[0].detail.contains("invalid regex"));
         assert!(out[1].passed);
         assert_eq!(out[1].detail, "matched");
+    }
+
+    #[test]
+    fn collision_above_error_threshold_fails_catalog_grade() {
+        let grader = SkillRoutingGrader::new(&[
+            SkillDescription::new("deploy-service", "Deploy the service to production."),
+            SkillDescription::new("deploy-service", "Deploy the service to production."),
+        ]);
+        let grades = grader.grade_catalog();
+        assert_eq!(grades.len(), 1);
+        assert!(!grades[0].passed);
+        assert!(grades[0].check.starts_with("collision("));
+    }
+
+    #[test]
+    fn distinct_catalogs_have_no_collision_grades() {
+        let grader = SkillRoutingGrader::new(&[
+            SkillDescription::new("deploy-service", "Deploy the service to production."),
+            SkillDescription::new("write-poetry", "Compose rhyming verse about the sea."),
+        ]);
+        assert!(grader.grade_catalog().is_empty());
+        assert!(grader.check_collisions().is_empty());
+    }
+
+    #[test]
+    fn rank1_ratchet_passes_when_every_prompt_ranks_first() {
+        let grader = SkillRoutingGrader::new(&[
+            SkillDescription::new(
+                "database-migrations",
+                "Create and apply database migrations.",
+            ),
+            SkillDescription::new("code-review", "Review pull requests for correctness."),
+        ]);
+        let mut ratchet = Rank1Ratchet::new(95.0);
+        let rank = ratchet.observe(
+            &grader,
+            "apply the database migration",
+            "database-migrations",
+        );
+        assert_eq!(rank, 1);
+        assert_eq!(ratchet.positives(), 1);
+        assert_eq!(ratchet.rank1(), 1);
+        assert!(ratchet.passes());
+        assert!(ratchet.grade().passed);
+    }
+
+    #[test]
+    fn rank1_ratchet_fails_below_baseline_and_on_empty_suite() {
+        let grader = SkillRoutingGrader::new(&[
+            SkillDescription::new(
+                "database-migrations",
+                "Create and apply database migrations.",
+            ),
+            SkillDescription::new("code-review", "Review pull requests for correctness."),
+        ]);
+        let mut ratchet = Rank1Ratchet::new(95.0);
+        // A prompt sharing no vocabulary ranks nothing: 0% rank-1.
+        let rank = ratchet.observe(&grader, "zzzz qqqq", "database-migrations");
+        assert_eq!(rank, 0);
+        assert!(!ratchet.passes());
+        assert!(!ratchet.grade().passed);
+        // An empty suite must fail even with a zero baseline.
+        assert!(!Rank1Ratchet::new(0.0).passes());
     }
 }

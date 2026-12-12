@@ -1,0 +1,51 @@
+{
+  "model_name": "multi-turn-tool-then-text",
+  "turns": [
+    {
+      "user_input": "Echo ping for me",
+      "steps": [
+        {
+          "response": {
+            "type": "tool_calls",
+            "tool_calls": [
+              {
+                "id": "call_1",
+                "name": "echo",
+                "arguments": {"message": "ping"}
+              }
+            ],
+            "input_tokens": 30,
+            "output_tokens": 12
+          }
+        },
+        {
+          "response": {
+            "type": "text",
+            "content": "The echo tool said ping.",
+            "input_tokens": 52,
+            "output_tokens": 10
+          }
+        }
+      ]
+    },
+    {
+      "user_input": "Thanks, that is all.",
+      "steps": [
+        {
+          "response": {
+            "type": "text",
+            "content": "You're welcome.",
+            "input_tokens": 70,
+            "output_tokens": 6
+          }
+        }
+      ]
+    }
+  ],
+  "expects": {
+    "response_contains": ["welcome"],
+    "tools_used": ["echo"],
+    "max_tool_calls": 1,
+    "all_tools_succeeded": true
+  }
+}

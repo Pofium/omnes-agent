@@ -1,0 +1,23 @@
+{
+  "model_name": "token-budget-text",
+  "turns": [
+    {
+      "user_input": "Explain in one sentence why deterministic replay evals are cheap.",
+      "steps": [
+        {
+          "response": {
+            "type": "text",
+            "content": "Deterministic replay evals are cheap because the model output is fixed, so no network call or per-token cost is incurred at run time.",
+            "input_tokens": 120,
+            "output_tokens": 32
+          }
+        }
+      ]
+    }
+  ],
+  "expects": {
+    "response_contains": ["Deterministic", "no network"],
+    "response_not_contains": ["error"],
+    "max_tool_calls": 0
+  }
+}

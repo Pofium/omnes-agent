@@ -3,12 +3,12 @@
 //! engine backs both the shipped `omnesagent eval` command and the test suite.
 
 use async_trait::async_trait;
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, MutexGuard};
 use omnesagent_api::attribution::{Attributable, ModelProviderKind, ProviderKind, Role};
 use omnesagent_api::model_provider::{
     ChatRequest, ChatResponse, ModelProvider, TokenUsage, ToolCall,
 };
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::case::{LlmTrace, TraceResponse};
 

@@ -1,8 +1,13 @@
 //! The artifact produced by running one eval case — what graders score.
 
 use omnesagent_api::model_provider::ConversationMessage;
+use serde::{Deserialize, Serialize};
 
 /// Everything captured from a single agent run, ready for grading.
+///
+/// Serde-derived so a run can be persisted and re-graded later without
+/// re-invoking the executor (`omnesagent eval --regrade`); see [`crate::store`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunRecord {
     /// The agent's final text response for the case.
     pub final_response: String,

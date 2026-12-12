@@ -1,9 +1,9 @@
 //! Deterministic built-in tools available to the replay agent.
 
 use async_trait::async_trait;
-use serde_json::json;
 use omnesagent_api::attribution::{Attributable, Role, ToolKind};
 use omnesagent_api::tool::{Tool, ToolResult};
+use serde_json::json;
 
 /// Echoes its `message` argument back as the tool output.
 pub struct EchoTool;

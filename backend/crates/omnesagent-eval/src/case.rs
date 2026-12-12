@@ -96,8 +96,21 @@ impl LlmTrace {
     }
 }
 
-/// Load every `*.json` trace fixture in `dir`, sorted by path for stable ordering.
-pub fn load_suite(dir: &Path) -> anyhow::Result<Vec<(PathBuf, LlmTrace)>> {
+/// One fixture discovered in a suite directory: either a parsed trace or the
+/// reason it could not be loaded. Surfacing corrupt fixtures per-file (instead
+/// of aborting the whole suite) keeps one broken trace from hiding the results
+/// of its healthy neighbours.
+pub struct LoadedFixture {
+    pub path: PathBuf,
+    pub trace: Option<LlmTrace>,
+    pub error: Option<String>,
+}
+
+/// Every `*.json` path in `dir`, sorted for stable ordering.
+///
+/// The `trustworthy_evals.json` filter shares the suite directory but is not a
+/// trace fixture; it is excluded so it is never parsed as a case.
+fn suite_paths(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let read = std::fs::read_dir(dir)
         .with_context(|| format!("reading eval suite directory {}", dir.display()))?;
 
@@ -105,13 +118,42 @@ pub fn load_suite(dir: &Path) -> anyhow::Result<Vec<(PathBuf, LlmTrace)>> {
         .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
+        .filter(|p| {
+            p.file_name().and_then(|n| n.to_str()) != Some(crate::compare::TRUSTWORTHY_FILE)
+        })
         .collect();
     paths.sort();
+    Ok(paths)
+}
 
-    let mut out = Vec::with_capacity(paths.len());
-    for path in paths {
+/// Load every `*.json` trace fixture in `dir`, sorted by path for stable ordering.
+pub fn load_suite(dir: &Path) -> anyhow::Result<Vec<(PathBuf, LlmTrace)>> {
+    let mut out = Vec::new();
+    for path in suite_paths(dir)? {
         let trace = LlmTrace::from_file(&path)?;
         out.push((path, trace));
+    }
+    Ok(out)
+}
+
+/// Like [`load_suite`], but a fixture that fails to parse is collected as a
+/// load error entry instead of aborting the entire suite load.
+pub fn load_suite_lenient(dir: &Path) -> anyhow::Result<Vec<LoadedFixture>> {
+    let mut out = Vec::new();
+    for path in suite_paths(dir)? {
+        match LlmTrace::from_file(&path) {
+            Ok(trace) => out.push(LoadedFixture {
+                path,
+                trace: Some(trace),
+                error: None,
+            }),
+            Err(e) => out.push(LoadedFixture {
+                path,
+                trace: None,
+                // `{:#}` flattens the context chain: "parsing trace fixture <path>: <cause>".
+                error: Some(format!("{e:#}")),
+            }),
+        }
     }
     Ok(out)
 }
@@ -183,10 +225,34 @@ mod tests {
         std::fs::write(dir.join("b.json"), r#"{"model_name":"b","turns":[]}"#).unwrap();
         std::fs::write(dir.join("a.json"), r#"{"model_name":"a","turns":[]}"#).unwrap();
         std::fs::write(dir.join("note.txt"), "ignored").unwrap();
+        // The trustworthy filter shares the directory but is not a fixture.
+        std::fs::write(
+            dir.join(crate::compare::TRUSTWORTHY_FILE),
+            r#"{"cases":["a"]}"#,
+        )
+        .unwrap();
         let suite = load_suite(&dir).unwrap();
-        assert_eq!(suite.len(), 2); // the .txt file is ignored
+        assert_eq!(suite.len(), 2); // the .txt and the filter file are ignored
         assert_eq!(suite[0].1.model_name, "a"); // sorted by path
         assert_eq!(suite[1].1.model_name, "b");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_suite_lenient_collects_parse_errors_without_aborting() {
+        let dir = std::env::temp_dir().join("omnesagent_eval_case_suite_lenient_test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a_ok.json"), r#"{"model_name":"ok","turns":[]}"#).unwrap();
+        std::fs::write(dir.join("b_broken.json"), r#"{"model_name": BAD"#).unwrap();
+
+        let fixtures = load_suite_lenient(&dir).unwrap();
+        assert_eq!(fixtures.len(), 2);
+        assert!(fixtures[0].trace.is_some() && fixtures[0].error.is_none());
+        assert!(fixtures[1].trace.is_none());
+        let err = fixtures[1].error.as_deref().unwrap_or_default();
+        assert!(err.contains("parsing trace fixture"), "got: {err}");
+        assert!(err.contains("b_broken.json"), "got: {err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

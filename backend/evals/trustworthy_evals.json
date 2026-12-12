@@ -1,0 +1,15 @@
+{
+  "cases": [
+    "smoke-greeting",
+    "single-tool-echo",
+    "multi-tool-chain",
+    "multi-turn-dialogue",
+    "echo-empty-argument",
+    "parallel-tool-calls",
+    "regex-guardrail",
+    "refusal-no-tool",
+    "token-budget-text",
+    "multi-turn-tool-then-text",
+    "echo-unicode-payload"
+  ]
+}

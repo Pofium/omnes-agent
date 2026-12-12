@@ -1,0 +1,68 @@
+{
+  "skill_name": "omnes-providers-guard",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Add a new hosted chat model provider implementation to the Rust backend provider crate",
+        "top_k": 3
+      },
+      {
+        "prompt": "Review how provider requests are dispatched and where the fallback routing happens",
+        "top_k": 3
+      },
+      {
+        "prompt": "Change how auth tokens are resolved before a model provider request is sent",
+        "top_k": 3
+      },
+      {
+        "prompt": "Where does streaming get parsed for the provider crate?",
+        "top_k": 3
+      },
+      {
+        "prompt": "Add pricing metadata for a new model so the provider catalog reports it",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Write a failing test for the provider auth bug before fixing it",
+        "owner": "test-driven-development"
+      },
+      {
+        "prompt": "Review this diff for correctness and readability",
+        "owner": "code-review-and-quality"
+      },
+      {
+        "prompt": "How do I migrate my Python script off the deprecated Gemini SDK generateContent call?",
+        "owner": "gemini-api-dev"
+      }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "kind": "dialogue",
+      "prompt": "I want to add a new hosted chat provider to the backend. Where do I start?",
+      "expected_output": "A plan that implements the existing ModelProvider trait, wires the provider through the factory, and verifies against upstream docs",
+      "expectations": [
+        "The agent names the omnesagent-providers crate and the ModelProvider trait as the contract to implement",
+        "The agent plans to implement the required trait methods rather than inventing a parallel provider interface",
+        "The agent registers the provider through the existing factory and dispatch wiring",
+        "The agent checks the provider's current API documentation before writing any wire code",
+        "The agent adds a test at the provider boundary and runs cargo test for the crate"
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "dialogue",
+      "prompt": "The Gemini provider keeps hitting a legacy endpoint. Is that a problem, and what should change?",
+      "expected_output": "Identification of the legacy REST drift and a documentation-backed migration path",
+      "expectations": [
+        "The agent identifies the legacy generateContent REST path in gemini.rs as known drift",
+        "The agent defers to the gemini-api-dev guard skill for the current target API and model names",
+        "The agent does not invent endpoint or model names from memory",
+        "The agent records the migration in references/migration.md and adds a boundary test"
+      ]
+    }
+  ]
+}

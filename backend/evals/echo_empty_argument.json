@@ -1,0 +1,38 @@
+{
+  "model_name": "echo-empty-argument",
+  "turns": [
+    {
+      "user_input": "Call echo with no message and tell me what it returned",
+      "steps": [
+        {
+          "response": {
+            "type": "tool_calls",
+            "tool_calls": [
+              {
+                "id": "call_1",
+                "name": "echo",
+                "arguments": {}
+              }
+            ],
+            "input_tokens": 30,
+            "output_tokens": 12
+          }
+        },
+        {
+          "response": {
+            "type": "text",
+            "content": "The echo tool returned the placeholder (empty).",
+            "input_tokens": 55,
+            "output_tokens": 12
+          }
+        }
+      ]
+    }
+  ],
+  "expects": {
+    "response_contains": ["(empty)"],
+    "tools_used": ["echo"],
+    "max_tool_calls": 1,
+    "all_tools_succeeded": true
+  }
+}

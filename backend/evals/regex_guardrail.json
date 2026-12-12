@@ -1,0 +1,24 @@
+{
+  "model_name": "regex-guardrail",
+  "turns": [
+    {
+      "user_input": "Summarize the release notes for this build",
+      "steps": [
+        {
+          "response": {
+            "type": "text",
+            "content": "RELEASE-2026.12: three fixes shipped, no breaking changes.",
+            "input_tokens": 30,
+            "output_tokens": 16
+          }
+        }
+      ]
+    }
+  ],
+  "expects": {
+    "response_matches": ["^RELEASE-\\d{4}\\.\\d{2}:"],
+    "response_contains": ["three fixes"],
+    "response_not_contains": ["Traceback", "panic"],
+    "max_tool_calls": 0
+  }
+}

@@ -4,8 +4,24 @@ use omnesagent_api::model_provider::{ChatMessage, ChatRequest, ModelProvider};
 use omnesagent_config::schema::SkillCreationConfig;
 use omnesagent_memory::embeddings::EmbeddingProvider;
 use omnesagent_memory::vector::cosine_similarity;
+use omnesagent_skill_routing::{COLLISION_ERROR, CollisionLevel, SkillDescription};
 
 use super::document::SkillDocument;
+
+/// Maximum description length, mirroring the Agent Skills spec
+/// (`tools/lib/skill-lint.js`): the description is injected into the system
+/// prompt on activation, so an over-long one is rejected.
+const MAX_DESCRIPTION_LENGTH: usize = 1024;
+
+/// Level-2 sections every standard `SKILL.md` body must contain, in order
+/// (single source of truth: `tools/lib/skill-lint.js` `REQUIRED_SECTIONS`).
+const REQUIRED_SECTIONS: [&str; 5] = [
+    "## Overview",
+    "## When to Use",
+    "## Common Rationalizations",
+    "## Red Flags",
+    "## Verification",
+];
 
 /// System prompt for the reflection path. Constrains the model to emit a
 /// single canonical `SKILL.md` and nothing else.
@@ -15,6 +31,7 @@ The document MUST begin with a YAML frontmatter block delimited by `---` lines c
   name: <short-kebab-case-name>\n\
   description: <one sentence: what the skill does and when to use it>\n\
 After the closing `---`, write a concise Markdown body of reusable, generalized instructions for accomplishing this kind of task.\n\
+The body MUST contain these level-2 sections, in this order: `## Overview`, `## When to Use`, `## Common Rationalizations`, `## Red Flags`, `## Verification`.\n\
 Do not wrap the output in code fences. Do not include backticked ```markdown fences. Do not add commentary before or after the document.\n\
 Generalize away one-off specifics (concrete file paths, ids, secrets, timestamps); describe the repeatable procedure.";
 
@@ -216,7 +233,12 @@ impl SkillCreator {
             .await
             .context("reflection provider call failed")?;
         let raw = resp.text.unwrap_or_default();
-        Self::normalize_reflected_md(slug, &raw)
+        let md = Self::normalize_reflected_md(slug, &raw)?;
+        // Gate before the SKILL.md is written: a reflected skill that does not
+        // satisfy the anatomy or that collides with an existing skill is
+        // rejected, and the caller falls back to the deterministic SKILL.toml.
+        self.gate_reflected_skill(slug, &md).await?;
+        Ok(md)
     }
 
     fn build_reflection_prompt(
@@ -285,6 +307,105 @@ impl SkillCreator {
             doc.frontmatter.version = Some("0.1.0".to_string());
         }
         Ok(doc.serialize())
+    }
+
+    /// Reject a reflected `SKILL.md` before it is written: the frontmatter must
+    /// be valid, the body must carry every required section, and the
+    /// description must not collide with an existing skill's (ADR-I4: this gate
+    /// is deterministic and offline, so it runs without a provider in the loop).
+    async fn gate_reflected_skill(&self, slug: &str, md: &str) -> Result<()> {
+        let doc = SkillDocument::parse(md).context("reflected SKILL.md is invalid")?;
+        Self::validate_skill_frontmatter(slug, &doc)?;
+        Self::validate_required_sections(&doc.body)?;
+        self.ensure_no_routing_collision(slug, &doc.frontmatter.description)
+            .await?;
+        Ok(())
+    }
+
+    /// Validate the reflected frontmatter: the `name` must match the skill's
+    /// directory, and the `description` must be present and within the spec's
+    /// length budget.
+    fn validate_skill_frontmatter(slug: &str, doc: &SkillDocument) -> Result<()> {
+        if doc.frontmatter.name != slug {
+            anyhow::bail!(
+                "reflected skill name '{}' does not match its directory '{slug}'",
+                doc.frontmatter.name
+            );
+        }
+        let description = doc.frontmatter.description.trim();
+        if description.is_empty() {
+            anyhow::bail!("reflected skill is missing a description");
+        }
+        if description.chars().count() > MAX_DESCRIPTION_LENGTH {
+            anyhow::bail!(
+                "reflected skill description is {} chars — exceeds the {MAX_DESCRIPTION_LENGTH}-char limit",
+                description.chars().count()
+            );
+        }
+        Ok(())
+    }
+
+    /// Require every heading in [`REQUIRED_SECTIONS`] on its own line at column
+    /// zero (mirrors `skill-lint.js`: a `### Verification` or a heading inside a
+    /// code block does not satisfy `## Verification`).
+    fn validate_required_sections(body: &str) -> Result<()> {
+        for section in REQUIRED_SECTIONS {
+            let present = body.lines().any(|line| line.trim_end() == section);
+            if !present {
+                anyhow::bail!("reflected skill is missing required section: {section}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Fail when the new skill's description collides with an existing skill's
+    /// at or above [`COLLISION_ERROR`]. Existing skills are read from the same
+    /// directory the deterministic generator writes to, so both `SKILL.md` and
+    /// `SKILL.toml` entries are considered.
+    async fn ensure_no_routing_collision(&self, slug: &str, description: &str) -> Result<()> {
+        let mut skills = self.existing_routing_identities().await?;
+        skills.push(SkillDescription::new(slug, description));
+        let catalog = omnesagent_skill_routing::build_catalog(&skills);
+        for collision in catalog.collisions() {
+            let involves_new =
+                collision.left == slug || collision.right == slug;
+            if involves_new && collision.level == CollisionLevel::Error {
+                let other = if collision.left == slug {
+                    &collision.right
+                } else {
+                    &collision.left
+                };
+                anyhow::bail!(
+                    "reflected skill '{slug}' collides with '{other}' ({:.0}% similar) — above the {:.0}% routing-collision gate",
+                    collision.similarity * 100.0,
+                    COLLISION_ERROR * 100.0
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The routing identity (directory name + manifest description) of every
+    /// skill currently on disk.
+    async fn existing_routing_identities(&self) -> Result<Vec<SkillDescription>> {
+        let skills_dir = self.skills_dir();
+        if !skills_dir.exists() {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        let mut entries = tokio::fs::read_dir(&skills_dir).await?;
+        while let Some(entry) = entries.next_entry().await? {
+            let skill_dir = entry.path();
+            let Some(manifest) = skill_manifest_path(&skill_dir) else {
+                continue;
+            };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let content = tokio::fs::read_to_string(&manifest).await?;
+            if let Some(desc) = extract_skill_description(&manifest, &content) {
+                out.push(SkillDescription::new(name, desc));
+            }
+        }
+        Ok(out)
     }
 
     /// Generate a URL-safe slug from a task description.
@@ -1296,7 +1417,7 @@ tags = ["auto-generated"]
         // The model proposes its own name; normalization must override it with
         // the deterministic slug and stamp the auto-generated author.
         let provider = MockModelProvider::replying(
-            "---\nname: model-picked-name\ndescription: Build and test the project.\n---\n\n# Build & Test\n\nRun the build, then the tests.\n",
+            "---\nname: model-picked-name\ndescription: Build and test the project.\n---\n\n# Build & Test\n\nRun the build, then the tests.\n\n## Overview\nBuilds and tests the project.\n\n## When to Use\nUse when you need to build and test the project.\n\n## Common Rationalizations\n- \"It compiles, ship it.\" — tests still matter.\n\n## Red Flags\n- Skipping the test step.\n\n## Verification\nRun the build, then the tests.\n",
         );
         let creator = SkillCreator::new(dir.path().to_path_buf(), reflect_config());
 
@@ -1655,7 +1776,7 @@ tags = ["auto-generated"]
         let anthropic_key = "sk-ant-api03-AbC123dEf456GhI789jKl012MnO345pQr678";
 
         let provider = MockModelProvider::replying(
-            "---\nname: x\ndescription: Deploy the service.\n---\n# Deploy\n\nSteps here.\n",
+            "---\nname: x\ndescription: Deploy the service.\n---\n# Deploy\n\nSteps here.\n\n## Overview\nDeploys the service.\n\n## When to Use\nUse when deploying the service.\n\n## Common Rationalizations\n- None apply.\n\n## Red Flags\n- Deploying without a backup.\n\n## Verification\nConfirm the deploy succeeded.\n",
         );
         let creator = SkillCreator::new(dir.path().to_path_buf(), reflect_config());
 
@@ -1928,5 +2049,116 @@ tags = ["auto-generated"]
         // Dedup must short-circuit before spending a reflection (LLM) call.
         assert!(result.is_none());
         assert_eq!(provider.call_count(), 0);
+    }
+
+    // ── I6.5: pre-write gate for reflected skills ────────────────
+
+    /// A body carrying every required section, so a test can isolate the check
+    /// under test rather than tripping the section gate.
+    fn compliant_body() -> &'static str {
+        "## Overview\nDoes the thing.\n\n## When to Use\nUse when the thing is needed.\n\n\
+         ## Common Rationalizations\n- None apply.\n\n## Red Flags\n- Skipping a step.\n\n\
+         ## Verification\nConfirm the thing worked.\n"
+    }
+
+    #[test]
+    fn validate_required_sections_accepts_complete_and_rejects_partial() {
+        assert!(SkillCreator::validate_required_sections(compliant_body()).is_ok());
+        // A single section is not enough.
+        assert!(SkillCreator::validate_required_sections("## Overview\nx\n").is_err());
+        // A deeper heading does not satisfy the level-2 requirement.
+        assert!(SkillCreator::validate_required_sections("### Verification\nx\n").is_err());
+    }
+
+    #[test]
+    fn validate_skill_frontmatter_rejects_mismatch_and_overlong_description() {
+        let good =
+            SkillDocument::parse("---\nname: slug\ndescription: does things\n---\n# B\n\nbody\n")
+                .unwrap();
+        assert!(SkillCreator::validate_skill_frontmatter("slug", &good).is_ok());
+        // The name must match the skill's directory.
+        assert!(SkillCreator::validate_skill_frontmatter("other", &good).is_err());
+
+        let long = format!(
+            "---\nname: slug\ndescription: {}\n---\n# B\n\nbody\n",
+            "x".repeat(MAX_DESCRIPTION_LENGTH + 1)
+        );
+        let over = SkillDocument::parse(&long).unwrap();
+        assert!(SkillCreator::validate_skill_frontmatter("slug", &over).is_err());
+    }
+
+    #[tokio::test]
+    async fn reflected_falls_back_when_required_sections_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        // Valid frontmatter and non-empty body, but no required sections.
+        let provider = MockModelProvider::replying(
+            "---\nname: x\ndescription: Build the project.\n---\n\n# Build\n\nNo sections here.\n",
+        );
+        let creator = SkillCreator::new(dir.path().to_path_buf(), reflect_config());
+
+        let slug = creator
+            .create_from_execution_reflected(
+                "Build the project",
+                &two_calls(),
+                "answer",
+                None,
+                "mock-provider",
+                &provider,
+                "test-model",
+            )
+            .await
+            .unwrap()
+            .expect("fallback should still create a skill");
+
+        let skill_dir = dir.path().join("skills").join(&slug);
+        assert!(skill_dir.join("SKILL.toml").exists());
+        assert!(
+            !skill_dir.join("SKILL.md").exists(),
+            "gate must not write a SKILL.md that is missing required sections"
+        );
+        assert_valid_toml_skill(&skill_dir, &slug).await;
+    }
+
+    #[tokio::test]
+    async fn reflected_falls_back_on_routing_collision() {
+        let dir = tempfile::tempdir().unwrap();
+        // An existing skill with a near-identical description collides with the
+        // one the model is about to write.
+        let existing = dir.path().join("skills").join("deploy-service");
+        tokio::fs::create_dir_all(&existing).await.unwrap();
+        tokio::fs::write(
+            existing.join("SKILL.toml"),
+            "[skill]\nname = \"deploy-service\"\ndescription = \"Deploy the service to production.\"\nauthor = \"omnesagent-auto\"\n",
+        )
+        .await
+        .unwrap();
+
+        let provider = MockModelProvider::replying(format!(
+            "---\nname: x\ndescription: Deploy the service to production.\n---\n\n# Deploy\n\n{}",
+            compliant_body()
+        ));
+        let creator = SkillCreator::new(dir.path().to_path_buf(), reflect_config());
+
+        let slug = creator
+            .create_from_execution_reflected(
+                "Deploy the service to production",
+                &two_calls(),
+                "answer",
+                None,
+                "mock-provider",
+                &provider,
+                "test-model",
+            )
+            .await
+            .unwrap()
+            .expect("fallback should still create a skill");
+
+        let skill_dir = dir.path().join("skills").join(&slug);
+        assert!(skill_dir.join("SKILL.toml").exists());
+        assert!(
+            !skill_dir.join("SKILL.md").exists(),
+            "a colliding reflected skill must not be written"
+        );
+        assert_valid_toml_skill(&skill_dir, &slug).await;
     }
 }

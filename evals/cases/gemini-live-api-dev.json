@@ -1,0 +1,59 @@
+{
+  "skill_name": "gemini-live-api-dev",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Build a real-time voice agent with the Gemini Live API over WebSockets",
+        "top_k": 3
+      },
+      {
+        "prompt": "Stream audio and video to the Gemini Live API with bidirectional responses",
+        "top_k": 3
+      },
+      {
+        "prompt": "How do I set up ephemeral tokens for the browser with the Gemini Live API?",
+        "top_k": 3
+      },
+      {
+        "prompt": "Add live transcription and live translation to my Gemini Live session",
+        "top_k": 3
+      },
+      {
+        "prompt": "Configure voice activity detection and preset voices for the Live API",
+        "top_k": 3
+      },
+      {
+        "prompt": "Migrate my legacy Live model to Gemini 4 Live",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Write a failing test for the pagination helper before fixing it",
+        "owner": "test-driven-development"
+      },
+      {
+        "prompt": "Review this diff before I merge it",
+        "owner": "code-review-and-quality"
+      },
+      {
+        "prompt": "The checkout endpoint throws intermittent 500 errors, find the root cause",
+        "owner": "debugging-and-error-recovery"
+      }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "kind": "dialogue",
+      "prompt": "A user asks how to build a real-time voice agent that can talk back over a microphone and speaker.",
+      "expected_output": "A plan that uses the Gemini Live API over WebSockets with the current Live model, v1beta client setup, real-time input handling, and long-session lifecycle safeguards.",
+      "expectations": [
+        "The response recommends the Gemini Live API over WebSockets and names the current Live model (gemini-4-live) rather than a legacy Live model",
+        "The response requires initializing the client with v1beta",
+        "The response covers real-time input via send_realtime_input (audio/video/text) and processing all parts of each server event",
+        "The response addresses session lifecycle concerns such as session resumption or context compression for sessions longer than the documented limit"
+      ]
+    }
+  ]
+}

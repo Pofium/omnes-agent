@@ -15,7 +15,7 @@ Write-Host "==========================================" -ForegroundColor Cyan
 Write-Host ""
 
 # 1. Backend Check
-Write-Host "[1/3] Backend: cargo check (omnesagent-gateway)..." -ForegroundColor Yellow
+Write-Host "[1/5] Backend: cargo check (omnesagent-gateway)..." -ForegroundColor Yellow
 Push-Location $BackendDir
 cargo check -p omnesagent-gateway
 $backExitCode = $LASTEXITCODE
@@ -23,7 +23,7 @@ Pop-Location
 
 # 2. Frontend Analyzer (Desktop, Shared & Web)
 Write-Host ""
-Write-Host "[2/3] Frontend: flutter analyze (desktop, shared & web)..." -ForegroundColor Yellow
+Write-Host "[2/5] Frontend: flutter analyze (desktop, shared & web)..." -ForegroundColor Yellow
 $DesktopDir = Join-Path $FrontendDir "desktop"
 $SharedDir = Join-Path $FrontendDir "shared"
 $WebDir = Join-Path $FrontendDir "web"
@@ -50,7 +50,7 @@ $frontAnalyzeCode = $frontAnalyzeDesktop + $frontAnalyzeShared + $frontAnalyzeWe
 
 # 3. Web Platform-Isolation Check (no dart:io, no webview_windows)
 Write-Host ""
-Write-Host "[3/4] Frontend: Web platform purity assertions..." -ForegroundColor Yellow
+Write-Host "[3/5] Frontend: Web platform purity assertions..." -ForegroundColor Yellow
 $driftErrors = 0
 if (Test-Path $WebDir) {
     $dartIoFound = Get-ChildItem -Path (Join-Path $WebDir "lib") -Recurse -Filter "*.dart" | Select-String -Pattern "import\s+['""]dart:io['""]"
@@ -70,7 +70,7 @@ if (Test-Path $WebDir) {
 
 # 4. Frontend Tests
 Write-Host ""
-Write-Host "[4/4] Frontend: flutter test (desktop & web)..." -ForegroundColor Yellow
+Write-Host "[4/5] Frontend: flutter test (desktop & web)..." -ForegroundColor Yellow
 $frontTestCode = 0
 if (Test-Path (Join-Path $DesktopDir "test")) {
     Push-Location $DesktopDir
@@ -85,9 +85,23 @@ if (Test-Path (Join-Path $WebDir "test")) {
     Pop-Location
 }
 
+# 5. Skills Gate (Tier-1 structural + Tier-2 trigger/routing evals)
+# Baseline rank-1 = 100%; collision thresholds: warn >=0.50, error >=0.75.
+# Every skill must ship evals/cases/<name>.json, so a new skill without a
+# baseline case file fails this gate and cannot be merged.
+Write-Host ""
+Write-Host "[5/5] Skills: validate-skills (Tier-1) + run-evals --min-rank1 95 (Tier-2)..." -ForegroundColor Yellow
+$skillsCode = 0
+Push-Location $ProjectRoot
+node tools/validate-skills.js
+$skillsCode += $LASTEXITCODE
+node tools/run-evals.js --min-rank1 95
+$skillsCode += $LASTEXITCODE
+Pop-Location
+
 Write-Host ""
 Write-Host "==========================================" -ForegroundColor Cyan
-$totalErrors = $backExitCode + $frontAnalyzeCode + $driftErrors + $frontTestCode
+$totalErrors = $backExitCode + $frontAnalyzeCode + $driftErrors + $frontTestCode + $skillsCode
 if ($totalErrors -eq 0) {
     Write-Host "  RESULT: ALL SYSTEMS HEALTHY (0 ISSUES)! " -ForegroundColor Green
 } else {

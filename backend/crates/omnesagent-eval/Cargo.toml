@@ -11,6 +11,7 @@ omnesagent-api.workspace = true
 omnesagent-runtime.workspace = true
 omnesagent-config.workspace = true
 omnesagent-memory.workspace = true
+omnesagent-skill-routing.workspace = true
 anyhow = "1.0"
 async-trait = "0.1"
 serde = { version = "1.0", default-features = false, features = ["derive"] }

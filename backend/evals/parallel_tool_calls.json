@@ -1,0 +1,43 @@
+{
+  "model_name": "parallel-tool-calls",
+  "turns": [
+    {
+      "user_input": "Echo alpha and beta at the same time",
+      "steps": [
+        {
+          "response": {
+            "type": "tool_calls",
+            "tool_calls": [
+              {
+                "id": "call_1",
+                "name": "echo",
+                "arguments": {"message": "alpha"}
+              },
+              {
+                "id": "call_2",
+                "name": "echo",
+                "arguments": {"message": "beta"}
+              }
+            ],
+            "input_tokens": 35,
+            "output_tokens": 20
+          }
+        },
+        {
+          "response": {
+            "type": "text",
+            "content": "Both echo calls ran: alpha and beta.",
+            "input_tokens": 70,
+            "output_tokens": 14
+          }
+        }
+      ]
+    }
+  ],
+  "expects": {
+    "response_contains": ["alpha", "beta"],
+    "tools_used": ["echo"],
+    "max_tool_calls": 2,
+    "all_tools_succeeded": true
+  }
+}

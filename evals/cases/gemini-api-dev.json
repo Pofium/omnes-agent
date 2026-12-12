@@ -1,0 +1,59 @@
+{
+  "skill_name": "gemini-api-dev",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "How do I call the Gemini API from Python to generate text?",
+        "top_k": 3
+      },
+      {
+        "prompt": "I need multi-turn chat and function calling with the Gemini SDK in TypeScript",
+        "top_k": 3
+      },
+      {
+        "prompt": "Add structured output and streaming responses to my Gemini API request",
+        "top_k": 3
+      },
+      {
+        "prompt": "Help me migrate off the deprecated generateContent API to the current Gemini SDK",
+        "top_k": 3
+      },
+      {
+        "prompt": "Generate images and speech (TTS) with the Gemini API",
+        "top_k": 3
+      },
+      {
+        "prompt": "Set up a Gemini API client for background research tasks and function calling",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Write a failing test for my Gemini client before fixing it",
+        "owner": "test-driven-development"
+      },
+      {
+        "prompt": "Review this diff that changes my Gemini SDK call",
+        "owner": "code-review-and-quality"
+      },
+      {
+        "prompt": "The Gemini API call crashes with a 500 error, find the root cause",
+        "owner": "debugging-and-error-recovery"
+      }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "kind": "dialogue",
+      "prompt": "A user asks how to migrate their Python service off the deprecated generateContent API onto the current Gemini SDK.",
+      "expected_output": "A scoped migration plan that replaces the deprecated SDK and generateContent calls with the current SDK and models, confirming scope before editing anything.",
+      "expectations": [
+        "The response names the deprecated surface to leave (the google-generativeai SDK and the generateContent call) and points at the current google-genai / @google/genai SDK instead of relying on training data",
+        "The migration scope is confirmed with the user before any code is edited rather than rewritten wholesale",
+        "The response notes the required API version (v1/v1beta) and version-gated features instead of assuming a default",
+        "The response references the skill's migration checklist and verification steps rather than inventing an API"
+      ]
+    }
+  ]
+}

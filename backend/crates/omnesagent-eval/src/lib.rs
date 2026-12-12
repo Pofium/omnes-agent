@@ -1,18 +1,22 @@
 //! Agent evaluation harness for OmnesAgent.
 
 pub mod case;
+pub mod compare;
 pub mod grader;
+pub mod judge;
 pub mod observer;
 pub mod record;
 pub mod replay;
 pub mod report;
 pub mod runner;
+pub mod store;
 pub mod tools;
 
 pub use case::{LlmTrace, TraceExpects};
+pub use compare::{Comparison, compare, load_trustworthy_for_suite};
 pub use record::RunRecord;
 pub use report::{CaseReport, SuiteReport};
-pub use runner::{run_case, run_suite};
+pub use runner::{regrade, run_case, run_suite, run_suite_with_records};
 
 use std::str::FromStr;
 

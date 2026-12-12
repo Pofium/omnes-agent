@@ -525,6 +525,23 @@ enum EvalCommands {
         #[arg(long)]
         mode: Option<String>,
 
+        /// Persist each case's run record under this directory so the suite can
+        /// later be re-graded with `--regrade` (no executor re-run).
+        #[arg(long)]
+        record: Option<String>,
+
+        /// Re-grade recorded runs from this directory against the current suite
+        /// expectations — zero executor calls (no provider, no network). Ignores
+        /// `--mode`.
+        #[arg(long)]
+        regrade: Option<String>,
+
+        /// Compare the run against a baseline `--format json` report; emit an
+        /// `Action Required` marker and exit non-zero on any trustworthy
+        /// regression (filtered by `<suite>/trustworthy_evals.json`).
+        #[arg(long)]
+        compare: Option<String>,
+
         /// Output format.
         #[arg(long, value_enum, default_value = "table")]
         format: commands::eval::OutputFormat,
@@ -7275,13 +7292,47 @@ Add pricing to the active provider profile or supply a catalog entry."
             EvalCommands::Run {
                 suite,
                 mode,
+                record,
+                regrade,
+                compare,
                 format,
             } => {
                 let suite_dir = suite.unwrap_or_else(|| config.eval.suite_dir.clone());
-                let mode: omnesagent_eval::Mode =
-                    mode.unwrap_or_else(|| config.eval.mode.clone()).parse()?;
-                let report = commands::eval::run(std::path::PathBuf::from(suite_dir), mode).await?;
+                let suite_path = std::path::PathBuf::from(&suite_dir);
+
+                // `--regrade` re-evaluates persisted records without the executor.
+                let report = if let Some(records) = regrade {
+                    commands::eval::regrade(
+                        std::path::PathBuf::from(records),
+                        suite_path.clone(),
+                    )?
+                } else {
+                    let mode: omnesagent_eval::Mode =
+                        mode.unwrap_or_else(|| config.eval.mode.clone()).parse()?;
+                    commands::eval::run(
+                        suite_path.clone(),
+                        mode,
+                        record.map(std::path::PathBuf::from),
+                    )
+                    .await?
+                };
+
                 commands::eval::print_report(&report, format);
+
+                // A baseline comparison decides the exit code (regression gate).
+                if let Some(baseline) = compare {
+                    let comparison = commands::eval::compare(
+                        suite_path,
+                        std::path::PathBuf::from(baseline),
+                        &report,
+                    )?;
+                    println!("\n{}", comparison.render_markdown());
+                    if comparison.has_action_required() {
+                        std::process::exit(1);
+                    }
+                    return Ok(());
+                }
+
                 if !report.all_passed() {
                     std::process::exit(1);
                 }
