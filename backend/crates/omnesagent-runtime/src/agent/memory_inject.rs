@@ -44,6 +44,9 @@ pub const DEFAULT_MAX_ENTRIES: usize = 4;
 pub const DEFAULT_ENTRY_MAX_CHARS: usize = 800;
 /// Default total character budget for the rendered block.
 pub const DEFAULT_MAX_TOTAL_CHARS: usize = 8_000;
+/// S1 memory-rerank cutoff: calibrated Noul probability below which a recalled
+/// entry is dropped (see the `memory_rerank_enabled` arm).
+const MIN_RERANK_PROB: f32 = 0.40;
 
 /// The stable, per-agent-config half of the injection policy. Callers build
 /// it from the agent's resolved memory config; the per-turn half (origin,
@@ -377,15 +380,20 @@ pub async fn render_memory_context(
                 if s1_config.log_enabled && !questions.is_empty() && !answers.is_empty() {
                     omnesagent_s1::log_decision("memory_rerank", user_msg, &questions[0], &answers[0], duration_us, s1.model_id()).await;
                 }
-                let mut scored_entries: Vec<(MemoryEntry, f32)> = Vec::with_capacity(entries.len());
+                let mut scored_entries: Vec<(MemoryEntry, f32, bool)> =
+                    Vec::with_capacity(entries.len());
                 for (idx, entry) in entries.into_iter().enumerate() {
                     let prob = answers.get(idx).and_then(|a| a.noul_prob()).unwrap_or(0.5);
-                    scored_entries.push((entry, prob));
+                    // I7.2 (ADR-I7): the keep/drop verdict flows through the one
+                    // canonical Noul escalation point instead of an ad-hoc `>= 0.40`;
+                    // `when_absent = true` preserves the previous fail-open default.
+                    let keep = omnesagent_s1::noul_decision(&answers, idx, MIN_RERANK_PROB, true);
+                    scored_entries.push((entry, prob, keep));
                 }
                 scored_entries.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
                 let mut filtered = Vec::new();
-                for (entry, prob) in scored_entries {
-                    if prob >= 0.40 || filtered.is_empty() {
+                for (entry, _prob, keep) in scored_entries {
+                    if keep || filtered.is_empty() {
                         filtered.push(entry);
                     }
                 }

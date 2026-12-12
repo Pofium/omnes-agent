@@ -22,6 +22,7 @@ omnesagent-tools.workspace = true
 omnesagent-sop-graph.workspace = true
 omnesagent-compression.workspace = true
 omnesagent-s1.workspace = true
+omnesagent-skill-routing.workspace = true
 omnesagent-plugins = { workspace = true, optional = true }
 omnesagent-tool-call-parser.workspace = true
 fluent = "0.16"

@@ -6865,6 +6865,7 @@ dependencies = [
  "omnesagent-log",
  "parking_lot",
  "regex",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6949,6 +6950,7 @@ dependencies = [
  "omnesagent-config",
  "omnesagent-memory",
  "omnesagent-runtime",
+ "omnesagent-skill-routing",
  "regex",
  "serde",
  "serde_json",
@@ -7281,6 +7283,7 @@ dependencies = [
  "omnesagent-log",
  "omnesagent-memory",
  "omnesagent-spawn",
+ "regex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -7341,6 +7344,7 @@ dependencies = [
  "omnesagent-providers",
  "omnesagent-relay-proto",
  "omnesagent-s1",
+ "omnesagent-skill-routing",
  "omnesagent-sop-graph",
  "omnesagent-spawn",
  "omnesagent-tls",
@@ -7413,6 +7417,10 @@ dependencies = [
  "tokio",
  "tracing",
 ]
+
+[[package]]
+name = "omnesagent-skill-routing"
+version = "0.8.4"
 
 [[package]]
 name = "omnesagent-sop-graph"
@@ -7519,6 +7527,7 @@ dependencies = [
  "mail-parser",
  "nanohtml2text",
  "omnesagent-api",
+ "omnesagent-compression",
  "omnesagent-config",
  "omnesagent-infra",
  "omnesagent-kag",

@@ -685,6 +685,8 @@ impl AstCodeExtractor {
         });
 
         self.parse_file_inner(rel_path, &file_node_id, content, out);
+        // I7.4: rationale-комментарии (WHY/SAFETY/ADR) — поверх любого языка.
+        self.extract_rationale_nodes(rel_path, &file_node_id, content, out);
 
         for node in &mut out.nodes[nodes_start..] {
             node.node_id = canonical_node_id(&node.node_id);
@@ -828,6 +830,67 @@ impl AstCodeExtractor {
             "zig" => self.languages.parse_zig(rel_path, file_node_id, content, out),
             "s" | "asm" => self.languages.parse_asm(rel_path, file_node_id, content, out),
             _ => {}
+        }
+    }
+
+    /// I7.4 (порт ob2h, ADR-I7): извлекает rationale-комментарии
+    /// (`// WHY:`, `# SAFETY:`, `-- ADR-12`, `* ADR-AST-6`, `<!-- WHY: ... -->`)
+    /// как узлы `Rationale` плюс `DEFINES`-ребро от файла. Обычный скан эти
+    /// комментарии пропускает, из-за чего workaround'ы и ADR-ссылки терялись.
+    fn extract_rationale_nodes(
+        &self,
+        rel_path: &str,
+        file_node_id: &str,
+        content: &str,
+        out: &mut AstScanResult,
+    ) {
+        /// Максимальная длина метки-инсайта (в символах).
+        const LABEL_MAX: usize = 160;
+        static RATIONALE_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+            Regex::new(r"(?://+|#+|--+|\*|<!--)\s*(WHY:|SAFETY:|ADR-[A-Za-z0-9][A-Za-z0-9_-]*)")
+                .expect("rationale regex")
+        });
+
+        for (idx, raw_line) in content.lines().enumerate() {
+            let Some(cap) = RATIONALE_RE.captures(raw_line) else {
+                continue;
+            };
+            let Some(marker) = cap.get(1) else { continue };
+            let line_no = idx + 1;
+            let marker_text = marker.as_str();
+            let kind = if marker_text.starts_with("ADR-") {
+                "ADR"
+            } else {
+                marker_text.trim_end_matches(':')
+            };
+            let rest = raw_line[marker.end()..].trim();
+            let label = if rest.is_empty() {
+                marker_text.to_string()
+            } else if rest.chars().count() > LABEL_MAX {
+                rest.chars().take(LABEL_MAX).collect()
+            } else {
+                rest.to_string()
+            };
+            let node_id = format!("rationale:{}:{}", rel_path, line_no);
+            out.nodes.push(AstNode {
+                node_id: node_id.clone(),
+                label,
+                node_type: "Rationale".to_string(),
+                description: format!("{} ({}:{})", marker_text, rel_path, line_no),
+                file_path: rel_path.to_string(),
+                line_start: line_no,
+                line_end: line_no,
+                kind_detail: kind.to_string(),
+                subtokens: String::new(),
+            });
+            out.edges.push(AstEdge {
+                source_node_id: file_node_id.to_string(),
+                target_node_id: node_id,
+                label: "DEFINES".to_string(),
+                weight: 1.0,
+                context: raw_line.trim().to_string(),
+                provenance: "EXTRACTED".to_string(),
+            });
         }
     }
 

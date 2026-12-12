@@ -842,6 +842,73 @@ fn test_parse_elixir_code() {
     assert!(edge_labels.contains(&"DEFINES".to_string()));
 }
 
+/// I7.4 (ADR-I7): rationale-комментарии (`// WHY:`, `# SAFETY:`, `/// ADR-AST-6`)
+/// извлекаются как узлы `Rationale` с `DEFINES`-ребром от файла.
+#[test]
+fn test_rationale_comments_become_nodes() {
+    let extractor = AstCodeExtractor::new();
+    let rust_code = r#"
+// WHY: token_compressor must run before the provider history snapshot.
+pub fn compress() {}
+
+// SAFETY: the index is bounds-checked above.
+fn get(i: usize) -> u8 {
+    0
+}
+
+/// ADR-AST-6: single unified AST graph (ob2h + omnesagent-kag).
+fn graph() {}
+"#;
+
+    let mut res = AstScanResult::default();
+    extractor.parse_file("src/compression.rs", rust_code, &mut res);
+
+    let rationales: Vec<_> = res
+        .nodes
+        .iter()
+        .filter(|n| n.node_type == "Rationale")
+        .collect();
+    assert_eq!(
+        rationales.len(),
+        3,
+        "ожидались три rationale-узла, получено: {rationales:?}"
+    );
+
+    let kinds: Vec<&str> = rationales.iter().map(|n| n.kind_detail.as_str()).collect();
+    assert!(kinds.contains(&"WHY"), "набор типов: {kinds:?}");
+    assert!(kinds.contains(&"SAFETY"), "набор типов: {kinds:?}");
+    assert!(kinds.contains(&"ADR"), "набор типов: {kinds:?}");
+
+    let why = rationales
+        .iter()
+        .find(|n| n.kind_detail == "WHY")
+        .expect("WHY-узел должен быть найден");
+    assert_eq!(why.line_start, 2, "WHY-комментарий на 2-й строке");
+    assert_eq!(why.line_end, 2);
+    assert!(why.label.starts_with("token_compressor"));
+
+    assert!(
+        res.edges.iter().any(|e| e.label == "DEFINES"
+            && e.source_node_id == "file:src/compression.rs"
+            && e.target_node_id.starts_with("rationale:src/compression.rs:")),
+        "у каждого rationale-узла должно быть DEFINES-ребро от файла"
+    );
+
+    // Python/shell-комментарий `# SAFETY:` распознаётся тем же проходом.
+    let mut py = AstScanResult::default();
+    extractor.parse_file(
+        "app/store.py",
+        "# SAFETY: never log the raw payload\nx = 1\n",
+        &mut py,
+    );
+    assert!(
+        py.nodes
+            .iter()
+            .any(|n| n.node_type == "Rationale" && n.kind_detail == "SAFETY"),
+        "`# SAFETY:` должен давать Rationale-узел"
+    );
+}
+
 #[test]
 fn test_parse_shell_code() {
     let extractor = AstCodeExtractor::new();

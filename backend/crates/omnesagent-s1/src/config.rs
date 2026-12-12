@@ -80,6 +80,7 @@ pub struct SystemOneConfig {
     pub memory_rerank_enabled: bool,
     pub tool_gate_enabled: bool,
     pub router_enabled: bool,
+    pub compression_gate_enabled: bool,
 }
 
 impl Default for SystemOneConfig {
@@ -96,6 +97,7 @@ impl Default for SystemOneConfig {
             memory_rerank_enabled: false,
             tool_gate_enabled: false,
             router_enabled: false,
+            compression_gate_enabled: false,
         }
     }
 }
@@ -142,6 +144,7 @@ impl SystemOneConfig {
         let memory_rerank_enabled = get_bool("MEMORY_RERANK");
         let tool_gate_enabled = get_bool("TOOL_GATE");
         let router_enabled = get_bool("ROUTER");
+        let compression_gate_enabled = get_bool("COMPRESSION_GATE");
 
         Self {
             provider,
@@ -155,6 +158,7 @@ impl SystemOneConfig {
             memory_rerank_enabled,
             tool_gate_enabled,
             router_enabled,
+            compression_gate_enabled,
         }
     }
 }

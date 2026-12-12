@@ -1,0 +1,9 @@
+[package]
+name = "omnesagent-skill-routing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deterministic, offline lexical skill-routing primitives: tokenization, TF-IDF ranking, and description-collision detection shared by the eval harness and the SkillCreator authoring gate."
+publish = false
+
+[dependencies]

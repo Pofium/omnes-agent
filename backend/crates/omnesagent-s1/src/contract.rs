@@ -137,6 +137,21 @@ impl Answer {
     }
 }
 
+/// I7.2 (ADR-I7): the one canonical escalation point for a `Noul` answer.
+///
+/// `Noul` carries a *calibrated* probability, so callers must not compare raw
+/// floats ad hoc (the scattered `unwrap_or(0.5)` pattern). `threshold` is the
+/// escalation cutoff; `when_absent` is the fail-safe returned when the answer
+/// for `idx` is missing or is not a `Noul`, so an unavailable/misbehaving S1
+/// degrades deterministically instead of silently biasing the decision.
+#[must_use]
+pub fn noul_decision(answers: &[Answer], idx: usize, threshold: f32, when_absent: bool) -> bool {
+    answers
+        .get(idx)
+        .and_then(Answer::noul_prob)
+        .map_or(when_absent, |prob| prob >= threshold)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,5 +205,36 @@ mod tests {
             is_true: true,
         };
         assert_eq!(a_noul.noul_prob(), Some(0.85));
+    }
+
+    #[test]
+    fn test_noul_decision_is_the_canonical_escalation_point() {
+        let answers = vec![
+            Answer::Noul {
+                id: "hi".into(),
+                probability: 0.8,
+                is_true: true,
+            },
+            Answer::Noul {
+                id: "lo".into(),
+                probability: 0.2,
+                is_true: false,
+            },
+        ];
+        // Above/below the calibrated cutoff.
+        assert!(noul_decision(&answers, 0, 0.4, false));
+        assert!(!noul_decision(&answers, 1, 0.4, true));
+        // Missing index honours the fail-safe in both directions.
+        assert!(noul_decision(&answers, 9, 0.4, true));
+        assert!(!noul_decision(&answers, 9, 0.4, false));
+        // A non-Noul answer is treated as absent.
+        let mixed = vec![Answer::Score {
+            id: "s".into(),
+            selected_level: 3,
+            probabilities: vec![],
+            confidence: 0.5,
+        }];
+        assert!(noul_decision(&mixed, 0, 0.4, true));
+        assert!(!noul_decision(&mixed, 0, 0.4, false));
     }
 }
