@@ -385,6 +385,8 @@ enum ChannelRuntimeCommand {
     SetModelScoped(OverrideScope, String),
     ShowConfig,
     NewSession,
+    /// `/rewind` — restore files from pre-mutation shadow checkpoints.
+    Rewind,
     SetThinking(Option<ThinkingLevel>),
     InvalidThinking(String),
 }
@@ -1649,6 +1651,15 @@ fn parse_runtime_command(channel_name: &str, content: &str) -> Option<ChannelRun
         "/clear" => {
             if parts.next().is_none() {
                 Some(ChannelRuntimeCommand::NewSession)
+            } else {
+                None
+            }
+        }
+        // `/rewind` restores files from pre-mutation shadow checkpoints and is
+        // available wherever the shadow-checkpoint guard can run.
+        "/rewind" => {
+            if parts.next().is_none() {
+                Some(ChannelRuntimeCommand::Rewind)
             } else {
                 None
             }
@@ -3356,6 +3367,31 @@ async fn handle_runtime_command_if_needed(
             }
             mark_sender_for_new_session(ctx, &sender_key);
             channel_runtime_cli_string("channel-runtime-new-session")
+        }
+        ChannelRuntimeCommand::Rewind => {
+            // The shadow dir is resolved against the process working directory,
+            // matching the guard's own resolution, so both agree on the path.
+            let shadow_dir =
+                Path::new(&defaults_snapshot.config.hooks.builtin.shadow_checkpoint.dir);
+            let report =
+                omnesagent_runtime::hooks::builtin::shadow_checkpoint::rewind_shadow(shadow_dir);
+
+            // Restoring files invalidates the conversation's assumptions about
+            // disk state, so drop the sender's history with the same
+            // serialization `/new` uses.
+            let persist_lock = acquire_persist_lock(ctx, &sender_key);
+            let _lock = persist_lock.lock().unwrap_or_else(|e| e.into_inner());
+            clear_sender_history(ctx, &sender_key);
+
+            if report.is_empty() {
+                channel_runtime_cli_string("channel-runtime-rewind-empty")
+            } else {
+                let count = report.restored_count().to_string();
+                channel_runtime_cli_string_with_args(
+                    "channel-runtime-rewind-restored",
+                    &[("count", count.as_str())],
+                )
+            }
         }
         ChannelRuntimeCommand::SetThinking(level) => match level {
             Some(level) => {
@@ -26984,6 +27020,19 @@ BTC is currently around $65,000 based on latest tool output."#
             Some(ChannelRuntimeCommand::NewSession)
         );
         assert_eq!(parse_runtime_command("telegram", "/clear all"), None);
+    }
+
+    #[test]
+    fn parse_runtime_command_maps_rewind() {
+        assert_eq!(
+            parse_runtime_command("telegram", "/rewind"),
+            Some(ChannelRuntimeCommand::Rewind)
+        );
+        assert_eq!(
+            parse_runtime_command("telegram", "/rewind@omnesagent_bot"),
+            Some(ChannelRuntimeCommand::Rewind)
+        );
+        assert_eq!(parse_runtime_command("telegram", "/rewind now"), None);
     }
 
     // Build a ChannelRuntimeContext with a Config that has peer_groups

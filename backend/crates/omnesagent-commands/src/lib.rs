@@ -40,6 +40,8 @@ pub enum BuiltinCommandId {
     Thinking,
     /// Manage durable goal-mode work.
     Goal,
+    /// Restore files from pre-mutation shadow checkpoints.
+    Rewind,
 }
 
 impl BuiltinCommandId {
@@ -54,6 +56,7 @@ impl BuiltinCommandId {
             Self::Config => "config",
             Self::Thinking => "thinking",
             Self::Goal => "goal",
+            Self::Rewind => "rewind",
         }
     }
 }
@@ -206,6 +209,15 @@ static BUILTIN_COMMANDS: &[CommandSpec] = &[
         surfaces: CHANNEL_ONLY,
         execution: CommandExecution::GoalAdmission,
     },
+    CommandSpec {
+        id: BuiltinCommandId::Rewind,
+        name: "rewind",
+        aliases: &[],
+        usage: "/rewind",
+        description_key: "command-rewind-description",
+        surfaces: CHANNEL_AND_TUI,
+        execution: CommandExecution::RuntimeCommand,
+    },
 ];
 
 pub fn builtin_commands() -> &'static [CommandSpec] {
@@ -330,12 +342,14 @@ mod tests {
                 BuiltinCommandId::Help,
                 BuiltinCommandId::New,
                 BuiltinCommandId::Model,
+                BuiltinCommandId::Rewind,
             ]
         );
         assert!(parse_command_token("/help", CommandSurface::Tui).is_some());
         assert!(parse_command_token("/model", CommandSurface::Tui).is_some());
         assert!(parse_command_token("/new", CommandSurface::Tui).is_some());
         assert!(parse_command_token("/new-session", CommandSurface::Tui).is_some());
+        assert!(parse_command_token("/rewind", CommandSurface::Tui).is_some());
         assert!(parse_command_token("/clear", CommandSurface::Tui).is_none());
     }
 
@@ -368,6 +382,7 @@ mod tests {
             (BuiltinCommandId::Config, "config"),
             (BuiltinCommandId::Thinking, "thinking"),
             (BuiltinCommandId::Goal, "goal"),
+            (BuiltinCommandId::Rewind, "rewind"),
         ] {
             assert_eq!(id.as_str(), s);
             assert_eq!(serde_json::to_value(id).unwrap(), s);

@@ -898,6 +898,10 @@ channel-runtime-provider-turn-init-failed =
 channel-runtime-fallback-footer =
     ⚡ `{ $requested }` 不可用 — 已由 **{ $actual }**（`{ $model }`）响应
     切换模型：/models
+
+channel-runtime-rewind-restored = 已回滚：从影子检查点恢复了 { $count } 个文件。会话历史已清除。
+channel-runtime-rewind-empty = 无需回滚 — 此工作区未记录改动前的影子检查点。
+
 cli-alias-list-empty = （{$section} 下无条目）
 cli-alias-created = 已创建 {$section}.{$alias}
 cli-alias-exists = {$section}.{$alias} 已存在（未更改）

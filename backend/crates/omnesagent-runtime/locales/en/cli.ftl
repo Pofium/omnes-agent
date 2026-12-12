@@ -1051,6 +1051,9 @@ channel-runtime-fallback-footer =
     ⚡ `{ $requested }` unavailable — response from **{ $actual }** (`{ $model }`)
     Switch model: /models
 
+channel-runtime-rewind-restored = Rewound: restored { $count } file(s) from shadow checkpoints. Conversation history cleared.
+channel-runtime-rewind-empty = Nothing to rewind — no pre-mutation shadow checkpoints were recorded for this workspace.
+
 delegate-provider-fallback-warning = Warning: The delegated agent recovered through a provider fallback. Provider failure details were logged and omitted from this result.
 turn-tool-protocol-strict-mixed-error = Strict tool parsing cannot run a fallback chain that mixes native-tool and text-only candidates. Configure every reachable candidate to use the same tool protocol, or set strict_tool_parsing to false.
 delegate-provider-fallback-header = [Agent '{ $agent }' (requested: { $requested_provider }/{ $requested_model }; served: { $actual_provider }/{ $actual_model })]

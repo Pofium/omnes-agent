@@ -899,6 +899,10 @@ channel-runtime-provider-turn-init-failed =
 channel-runtime-fallback-footer =
     ⚡ `{ $requested }` no está disponible — respuesta de **{ $actual }** (`{ $model }`)
     Cambiar modelo: /models
+
+channel-runtime-rewind-restored = Rebobinado: se restauraron { $count } archivo(s) desde los puntos de control en sombra. Historial de conversación borrado.
+channel-runtime-rewind-empty = Nada que rebobinar — no se registraron puntos de control de sombra previos a la mutación en este espacio de trabajo.
+
 cli-alias-list-empty = (sin entradas en {$section})
 cli-alias-created = creado {$section}.{$alias}
 cli-alias-exists = {$section}.{$alias} ya existe (sin cambios)

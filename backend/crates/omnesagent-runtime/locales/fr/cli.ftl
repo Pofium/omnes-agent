@@ -902,6 +902,10 @@ channel-runtime-provider-turn-init-failed =
 channel-runtime-fallback-footer =
     ⚡ `{ $requested }` indisponible — réponse de **{ $actual }** (`{ $model }`)
     Changer de modèle : /models
+
+channel-runtime-rewind-restored = Retour arrière : { $count } fichier(s) restauré(s) depuis les points de contrôle fantômes. Historique de conversation effacé.
+channel-runtime-rewind-empty = Rien à restaurer — aucun point de contrôle fantôme pré-mutation n'a été enregistré pour cet espace de travail.
+
 cli-alias-list-empty = (aucune entrée sous {$section})
 cli-alias-created = {$section}.{$alias} créé
 cli-alias-exists = {$section}.{$alias} existe déjà (aucun changement)

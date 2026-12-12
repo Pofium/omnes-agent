@@ -899,6 +899,10 @@ channel-runtime-provider-turn-init-failed =
 channel-runtime-fallback-footer =
     ⚡ `{ $requested }` は利用できません — **{ $actual }**（`{ $model }`）からの応答
     モデル切り替え: /models
+
+channel-runtime-rewind-restored = 巻き戻し完了：シャドウチェックポイントから { $count } 件のファイルを復元しました。会話履歴は消去されました。
+channel-runtime-rewind-empty = 巻き戻す対象がありません — このワークスペースには変更前のシャドウチェックポイントが記録されていません。
+
 cli-alias-list-empty = ({$section} の下にエントリがありません)
 cli-alias-created = {$section}.{$alias} を作成しました
 cli-alias-exists = {$section}.{$alias} は既に存在します（変更なし）
