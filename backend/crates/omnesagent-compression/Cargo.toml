@@ -14,6 +14,8 @@ serde_json = { version = "1.0", default-features = false, features = ["std"] }
 parking_lot = "0.12"
 sha2 = "0.10"
 regex = "1.10"
+# SQLite FTS5 search backend for the CCR store (ADR-I2, clean-room).
+rusqlite = { version = "0.37", features = ["bundled"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 
 [dev-dependencies]

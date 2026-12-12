@@ -45,6 +45,7 @@ pub use omnesagent_tools::browser_open::BrowserOpenTool;
 pub use omnesagent_tools::calculator::CalculatorTool;
 pub use omnesagent_tools::canvas::{ALLOWED_CONTENT_TYPES, MAX_CONTENT_SIZE};
 pub use omnesagent_tools::canvas::{CanvasStore, CanvasTool};
+pub use omnesagent_tools::ccr_tool::{CcrRetrieveTool, CcrSearchTool};
 pub use omnesagent_tools::channel_room::ChannelRoomTool;
 pub use omnesagent_tools::claude_code::ClaudeCodeTool;
 pub use omnesagent_tools::claude_code_runner::ClaudeCodeRunnerTool;
@@ -348,6 +349,14 @@ pub fn default_tools_with_runtime(
         Box::new(RateLimitedTool::new(
             PathGuardedTool::new(ContentSearchTool::new(security.clone()), security.clone()),
             security,
+        )),
+        // Internal read-only tools exposing the CCR offload store to the model
+        // (see `omnesagent_compression::ccr_store` + the `<<ccr:{hash}>>` marker).
+        Box::new(CcrSearchTool::new(
+            crate::agent::turn::results_collect::global_ccr_store(),
+        )),
+        Box::new(CcrRetrieveTool::new(
+            crate::agent::turn::results_collect::global_ccr_store(),
         )),
     ]
 }
@@ -945,6 +954,14 @@ pub fn all_tools_with_runtime(
         Arc::new(RateLimitedTool::new(
             PathGuardedTool::new(ContentSearchTool::new(security.clone()), security.clone()),
             security.clone(),
+        )),
+        // Internal read-only tools exposing the CCR offload store to the model
+        // (see `omnesagent_compression::ccr_store` + the `<<ccr:{hash}>>` marker).
+        Arc::new(CcrSearchTool::new(
+            crate::agent::turn::results_collect::global_ccr_store(),
+        )),
+        Arc::new(CcrRetrieveTool::new(
+            crate::agent::turn::results_collect::global_ccr_store(),
         )),
         Arc::new(CronAddTool::new_with_runtime(
             config.clone(),
@@ -2590,7 +2607,7 @@ permissions = ["http_client"]
     fn default_tools_has_expected_count() {
         let security = Arc::new(SecurityPolicy::default());
         let tools = default_tools(security);
-        assert_eq!(tools.len(), 7);
+        assert_eq!(tools.len(), 9);
     }
 
     #[cfg(feature = "plugins-wasm")]
@@ -4281,6 +4298,8 @@ permissions = ["http_client"]
         assert!(names.contains(&"file_edit"));
         assert!(names.contains(&"glob_search"));
         assert!(names.contains(&"content_search"));
+        assert!(names.contains(&"ccr_search"));
+        assert!(names.contains(&"ccr_retrieve"));
     }
 
     #[test]

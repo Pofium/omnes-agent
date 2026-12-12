@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 omnesagent-log.workspace = true
 omnesagent-api.workspace = true
+omnesagent-compression.workspace = true
 omnesagent-spawn.workspace = true
 omnesagent-config = { workspace = true, default-features = false }
 omnesagent-providers.workspace = true
