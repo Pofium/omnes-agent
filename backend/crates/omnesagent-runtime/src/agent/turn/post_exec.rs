@@ -21,7 +21,7 @@ pub(crate) async fn record_executed_outcomes(
     ordered_results: &mut [Option<(String, Option<String>, ToolExecutionOutcome)>],
     iteration: usize,
 ) {
-    for (((idx, call), stream_call), outcome) in executable_indices
+    for (((idx, call), stream_call), mut outcome) in executable_indices
         .iter()
         .zip(executable_calls.iter())
         .zip(stream_calls.iter())
@@ -63,6 +63,15 @@ pub(crate) async fn record_executed_outcomes(
             hooks
                 .fire_after_tool_call(&call.name, &tool_result_obj, outcome.duration)
                 .await;
+
+            // ── Hook: after_tool_call_output (modifying) ─────────
+            // A hook may replace the produced output (e.g. with a compressed
+            // form plus a content-cache pointer) before it enters history.
+            if let crate::hooks::HookAction::ReplaceOutput(replaced) =
+                hooks.run_after_tool_output(&call.name, &outcome.output).await
+            {
+                outcome.output = replaced;
+            }
         }
 
         // ── Progress: tool completion ───────────────────────

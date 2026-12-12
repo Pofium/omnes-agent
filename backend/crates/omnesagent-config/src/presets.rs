@@ -80,6 +80,7 @@ fn locked_down_risk() -> RiskProfileConfig {
         shell_env_passthrough: vec![],
         auto_approve: vec![],
         always_ask: vec![],
+        protect_build_files: true,
         allowed_roots: vec![],
         delegation_policy: DelegationPolicy::default(),
         approval_route: None,
@@ -103,6 +104,7 @@ fn balanced_risk() -> RiskProfileConfig {
         shell_env_passthrough: vec![],
         auto_approve: vec![],
         always_ask: vec![],
+        protect_build_files: true,
         allowed_roots: vec![],
         delegation_policy: DelegationPolicy {
             mode: DelegationMode::Allow,
@@ -128,6 +130,8 @@ fn yolo_risk() -> RiskProfileConfig {
         shell_env_passthrough: vec![],
         auto_approve: vec!["*".to_string()],
         always_ask: vec![],
+        // YOLO explicitly trades away every gate, build files included.
+        protect_build_files: false,
         allowed_roots: vec![],
         delegation_policy: DelegationPolicy {
             mode: DelegationMode::Allow,

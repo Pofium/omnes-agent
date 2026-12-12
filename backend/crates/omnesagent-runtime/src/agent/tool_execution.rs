@@ -599,7 +599,9 @@ pub fn should_execute_tools_in_parallel(
     }
 
     if let Some(mgr) = approval
-        && tool_calls.iter().any(|call| mgr.needs_approval(&call.name))
+        && tool_calls
+            .iter()
+            .any(|call| mgr.needs_approval_for_args(&call.name, &call.arguments))
     {
         // Approval-gated calls must keep sequential handling so the caller can
         // enforce CLI prompt/deny policy consistently.
@@ -2156,6 +2158,7 @@ mod tests {
             0,
             "turn-test",
             &omnesagent_compression::CompressionPolicy::default(),
+            &[],
         )
         .expect("collect_tool_results must succeed");
 

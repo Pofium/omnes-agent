@@ -23,6 +23,8 @@ pub fn default_auto_approve() -> Vec<String> {
         "calculator".into(),
         "glob_search".into(),
         "content_search".into(),
+        "ccr_search".into(),
+        "ccr_retrieve".into(),
         "image_info".into(),
         "weather".into(),
         "tool_search".into(),

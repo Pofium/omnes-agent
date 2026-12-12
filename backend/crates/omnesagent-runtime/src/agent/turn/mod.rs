@@ -2,6 +2,7 @@
 
 pub(crate) mod approval_gate;
 pub(crate) mod call_prep;
+pub(crate) mod compression_gate;
 pub(crate) mod context;
 pub(crate) mod context_recovery;
 pub(crate) mod delivery_defaults;
@@ -66,7 +67,8 @@ pub(crate) use provider_call::{
 };
 pub use redact::scrub_credentials;
 pub(crate) use results_collect::{
-    CollectedResults, check_identical_output_abort, collect_tool_results,
+    CollectedResults, check_identical_output_abort, collect_tool_results, global_ccr_store,
+    reset_lost_bet_pending,
 };
 pub use steering::{
     SteeringAdmission, SteeringAdmit, SteeringInput, SteeringPosture, drain_steering_messages,
@@ -529,6 +531,11 @@ async fn run_tool_call_loop_impl<'a>(
 
     turn_state.sync_pending();
 
+    // I3.1: a fresh turn loop re-baselines the in-flight compression bets, so a
+    // hash recovered a whole user turn later is not mistaken for the model
+    // reacting to an offload; the limits a genuine lost bet already earned stay.
+    reset_lost_bet_pending();
+
     let ingress_policy_cfg = IngressPolicy::default();
     let p1_text = match &initial_ingress {
         Some(InitialIngressSubject::Original(text)) => Some(*text),
@@ -859,7 +866,7 @@ async fn run_tool_call_loop_impl<'a>(
             break;
         }
 
-        preflight_history_maintenance(turn_state.history);
+        preflight_history_maintenance(turn_state.history, &global_ccr_store());
 
         if iteration == 0 && context_token_budget > 0 {
             let system_floor =
@@ -976,6 +983,31 @@ async fn run_tool_call_loop_impl<'a>(
             excluded_tools,
             activated_tools,
         )?;
+
+        // ── Hook: before_tool_selection (modifying) ──────────
+        if let Some(hooks) = ctx.hooks.filter(|hooks| !hooks.is_empty()) {
+            let available: Vec<String> = iteration_tool_specs
+                .tool_specs
+                .iter()
+                .map(|spec| spec.name.clone())
+                .collect();
+            match hooks.run_before_tool_selection(available).await {
+                crate::hooks::HookResult::Continue(allowed) => {
+                    let allowed: HashSet<String> = allowed.into_iter().collect();
+                    iteration_tool_specs
+                        .tool_specs
+                        .retain(|spec| allowed.contains(&spec.name));
+                    iteration_tool_specs.known_tool_names = iteration_tool_specs
+                        .tool_specs
+                        .iter()
+                        .map(|spec| spec.name.to_ascii_lowercase())
+                        .collect();
+                }
+                crate::hooks::HookResult::Cancel(reason) => {
+                    anyhow::bail!("tool selection cancelled by hook: {reason}");
+                }
+            }
+        }
 
         let (vision_model_provider_box, degrade_strip_images) = resolve_vision_provider(
             config,
@@ -1697,6 +1729,11 @@ async fn run_tool_call_loop_impl<'a>(
             }
         }
 
+        // I3.4: consult the optional System One compression gate for this
+        // round's mid-sized (4-32 KiB) tool outputs. Fail-open: with no gate
+        // provider the vector is empty and every output compresses as before.
+        let gate_decisions = compression_gate::resolve_gate_decisions(&ordered_results).await;
+
         let CollectedResults {
             individual_results,
             tool_results,
@@ -1713,6 +1750,7 @@ async fn run_tool_call_loop_impl<'a>(
             iteration,
             turn_id,
             &compression_policy,
+            &gate_decisions,
         )?;
 
         if !cancelled_mid_batch {

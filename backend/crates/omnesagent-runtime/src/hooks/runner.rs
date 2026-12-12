@@ -8,7 +8,46 @@ use omnesagent_api::channel::ChannelMessage;
 use omnesagent_api::model_provider::{ChatMessage, ChatResponse};
 use omnesagent_api::tool::ToolResult;
 
-use super::traits::{HookHandler, HookResult};
+use super::traits::{HookAction, HookHandler, HookResult, SessionStartReason};
+
+/// Per-hook advisory timeout. A modifying hook that exceeds this budget is
+/// skipped (fail-open, the previous value is preserved), matching the panic
+/// recovery semantics below. [`HookResult::Cancel`] remains fail-closed.
+const HOOK_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Run a hook future under a panic guard and [`HOOK_TIMEOUT`]. Returns `None`
+/// when the hook panicked or overran its budget so the caller keeps the
+/// previous value; otherwise the hook's own output is returned verbatim.
+async fn guarded<T, F>(hook_name: &str, event: &str, fut: F) -> Option<T>
+where
+    F: std::future::Future<Output = T>,
+{
+    match tokio::time::timeout(HOOK_TIMEOUT, AssertUnwindSafe(fut).catch_unwind()).await {
+        Ok(Ok(value)) => Some(value),
+        Ok(Err(_)) => {
+            ::omnesagent_log::record!(
+                ERROR,
+                ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Fail)
+                    .with_outcome(::omnesagent_log::EventOutcome::Failure)
+                    .with_attrs(::serde_json::json!({"hook": hook_name, "event": event})),
+                "hook panicked; continuing with previous value"
+            );
+            None
+        }
+        Err(_) => {
+            ::omnesagent_log::record!(
+                WARN,
+                ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Fail)
+                    .with_outcome(::omnesagent_log::EventOutcome::Failure)
+                    .with_attrs(
+                        ::serde_json::json!({"hook": hook_name, "event": event, "timeout": true})
+                    ),
+                "hook exceeded its timeout; continuing with previous value"
+            );
+            None
+        }
+    }
+}
 
 pub struct HookRunner {
     handlers: Vec<Box<dyn HookHandler>>,
@@ -54,6 +93,16 @@ impl HookRunner {
                 }
             }
         }
+        if hooks.builtin.graph_first_guard.enabled {
+            runner.register(Box::new(super::builtin::GraphFirstGuardHook::new(
+                hooks.builtin.graph_first_guard.clone(),
+            )));
+        }
+        if hooks.builtin.shadow_checkpoint.enabled {
+            runner.register(Box::new(super::builtin::ShadowCheckpointHook::new(
+                hooks.builtin.shadow_checkpoint.clone(),
+            )));
+        }
         runner
     }
 
@@ -83,10 +132,22 @@ impl HookRunner {
     }
 
     pub async fn fire_session_start(&self, session_id: &str, channel: &str) {
+        self.fire_session_start_with_reason(session_id, channel, SessionStartReason::Startup)
+            .await;
+    }
+
+    /// Session start carrying the reason it (re)started, so per-session
+    /// advisory state (e.g. a nudge budget) can be reset on `Compact`.
+    pub async fn fire_session_start_with_reason(
+        &self,
+        session_id: &str,
+        channel: &str,
+        reason: SessionStartReason,
+    ) {
         let futs: Vec<_> = self
             .handlers
             .iter()
-            .map(|h| h.on_session_start(session_id, channel))
+            .map(|h| h.on_session_start_with_reason(session_id, channel, reason))
             .collect();
         join_all(futs).await;
     }
@@ -156,27 +217,22 @@ impl HookRunner {
     ) -> HookResult<(String, String)> {
         for h in &self.handlers {
             let hook_name = h.name();
-            match AssertUnwindSafe(h.before_model_resolve(model_provider.clone(), model.clone()))
-                .catch_unwind()
-                .await
+            match guarded(
+                hook_name,
+                "before_model_resolve",
+                h.before_model_resolve(model_provider.clone(), model.clone()),
+            )
+            .await
             {
-                Ok(HookResult::Continue((p, m))) => {
+                Some(HookResult::Continue((p, m))) => {
                     model_provider = p;
                     model = m;
                 }
-                Ok(HookResult::Cancel(reason)) => {
+                Some(HookResult::Cancel(reason)) => {
                     ::omnesagent_log::record!(INFO, ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Note).with_attrs(::serde_json::json!({"hook": hook_name, "reason": reason.to_string()})), "before_model_resolve cancelled by hook");
                     return HookResult::Cancel(reason);
                 }
-                Err(_) => {
-                    ::omnesagent_log::record!(
-                        ERROR,
-                        ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Fail)
-                            .with_outcome(::omnesagent_log::EventOutcome::Failure)
-                            .with_attrs(::serde_json::json!({"hook": hook_name})),
-                        "before_model_resolve hook panicked; continuing with previous values"
-                    );
-                }
+                None => {}
             }
         }
         HookResult::Continue((model_provider, model))
@@ -185,27 +241,44 @@ impl HookRunner {
     pub async fn run_before_prompt_build(&self, mut prompt: String) -> HookResult<String> {
         for h in &self.handlers {
             let hook_name = h.name();
-            match AssertUnwindSafe(h.before_prompt_build(prompt.clone()))
-                .catch_unwind()
+            match guarded(hook_name, "before_prompt_build", h.before_prompt_build(prompt.clone()))
                 .await
             {
-                Ok(HookResult::Continue(p)) => prompt = p,
-                Ok(HookResult::Cancel(reason)) => {
+                Some(HookResult::Continue(p)) => prompt = p,
+                Some(HookResult::Cancel(reason)) => {
                     ::omnesagent_log::record!(INFO, ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Note).with_attrs(::serde_json::json!({"hook": hook_name, "reason": reason.to_string()})), "before_prompt_build cancelled by hook");
                     return HookResult::Cancel(reason);
                 }
-                Err(_) => {
-                    ::omnesagent_log::record!(
-                        ERROR,
-                        ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Fail)
-                            .with_outcome(::omnesagent_log::EventOutcome::Failure)
-                            .with_attrs(::serde_json::json!({"hook": hook_name})),
-                        "before_prompt_build hook panicked; continuing with previous value"
-                    );
-                }
+                None => {}
             }
         }
         HookResult::Continue(prompt)
+    }
+
+    /// Modifying dispatcher: narrow the tool set offered to the model. Returns
+    /// the (possibly narrowed) allowlist, or `Cancel` to abort the turn.
+    pub async fn run_before_tool_selection(
+        &self,
+        mut available: Vec<String>,
+    ) -> HookResult<Vec<String>> {
+        for h in &self.handlers {
+            let hook_name = h.name();
+            match guarded(
+                hook_name,
+                "before_tool_selection",
+                h.before_tool_selection(available.clone()),
+            )
+            .await
+            {
+                Some(HookResult::Continue(a)) => available = a,
+                Some(HookResult::Cancel(reason)) => {
+                    ::omnesagent_log::record!(INFO, ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Note).with_attrs(::serde_json::json!({"hook": hook_name, "reason": reason.to_string()})), "before_tool_selection cancelled by hook");
+                    return HookResult::Cancel(reason);
+                }
+                None => {}
+            }
+        }
+        HookResult::Continue(available)
     }
 
     pub async fn run_before_llm_call(
@@ -217,27 +290,22 @@ impl HookRunner {
             let hook_name = h.name();
             let mut candidate_messages = messages.clone();
             let mut candidate_model = model.clone();
-            match AssertUnwindSafe(h.before_llm_call(&mut candidate_messages, &mut candidate_model))
-                .catch_unwind()
-                .await
+            match guarded(
+                hook_name,
+                "before_llm_call",
+                h.before_llm_call(&mut candidate_messages, &mut candidate_model),
+            )
+            .await
             {
-                Ok(HookResult::Continue(())) => {
+                Some(HookResult::Continue(())) => {
                     *messages = candidate_messages;
                     *model = candidate_model;
                 }
-                Ok(HookResult::Cancel(reason)) => {
+                Some(HookResult::Cancel(reason)) => {
                     ::omnesagent_log::record!(INFO, ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Note).with_attrs(::serde_json::json!({"hook": hook_name, "reason": reason.to_string()})), "before_llm_call cancelled by hook");
                     return HookResult::Cancel(reason);
                 }
-                Err(_) => {
-                    ::omnesagent_log::record!(
-                        ERROR,
-                        ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Fail)
-                            .with_outcome(::omnesagent_log::EventOutcome::Failure)
-                            .with_attrs(::serde_json::json!({"hook": hook_name})),
-                        "before_llm_call hook panicked; continuing with previous values"
-                    );
-                }
+                None => {}
             }
         }
         HookResult::Continue(())
@@ -250,30 +318,55 @@ impl HookRunner {
     ) -> HookResult<(String, Value)> {
         for h in &self.handlers {
             let hook_name = h.name();
-            match AssertUnwindSafe(h.before_tool_call(name.clone(), args.clone()))
-                .catch_unwind()
-                .await
+            match guarded(
+                hook_name,
+                "before_tool_call",
+                h.before_tool_call(name.clone(), args.clone()),
+            )
+            .await
             {
-                Ok(HookResult::Continue((n, a))) => {
+                Some(HookResult::Continue((n, a))) => {
                     name = n;
                     args = a;
                 }
-                Ok(HookResult::Cancel(reason)) => {
+                Some(HookResult::Cancel(reason)) => {
                     ::omnesagent_log::record!(INFO, ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Note).with_attrs(::serde_json::json!({"hook": hook_name, "reason": reason.to_string()})), "before_tool_call cancelled by hook");
                     return HookResult::Cancel(reason);
                 }
-                Err(_) => {
-                    ::omnesagent_log::record!(
-                        ERROR,
-                        ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Fail)
-                            .with_outcome(::omnesagent_log::EventOutcome::Failure)
-                            .with_attrs(::serde_json::json!({"hook": hook_name})),
-                        "before_tool_call hook panicked; continuing with previous values"
-                    );
-                }
+                None => {}
             }
         }
         HookResult::Continue((name, args))
+    }
+
+    /// Modifying dispatcher: post-tool output replacement. Handlers run in
+    /// priority order; each may keep the current output or replace it for the
+    /// next handler and the caller. Panics and timeouts are advisory and
+    /// skipped. Returns `Keep` when no handler changed the output.
+    pub async fn run_after_tool_output(&self, tool: &str, output: &str) -> HookAction {
+        let mut current = output.to_string();
+        let mut replaced = false;
+        for h in &self.handlers {
+            let hook_name = h.name();
+            match guarded(
+                hook_name,
+                "after_tool_call_output",
+                h.after_tool_call_output(tool, &current),
+            )
+            .await
+            {
+                Some(HookAction::ReplaceOutput(next)) => {
+                    current = next;
+                    replaced = true;
+                }
+                Some(HookAction::Keep) | None => {}
+            }
+        }
+        if replaced {
+            HookAction::ReplaceOutput(current)
+        } else {
+            HookAction::Keep
+        }
     }
 
     pub async fn run_on_message_received(
@@ -282,24 +375,19 @@ impl HookRunner {
     ) -> HookResult<ChannelMessage> {
         for h in &self.handlers {
             let hook_name = h.name();
-            match AssertUnwindSafe(h.on_message_received(message.clone()))
-                .catch_unwind()
-                .await
+            match guarded(
+                hook_name,
+                "on_message_received",
+                h.on_message_received(message.clone()),
+            )
+            .await
             {
-                Ok(HookResult::Continue(m)) => message = m,
-                Ok(HookResult::Cancel(reason)) => {
+                Some(HookResult::Continue(m)) => message = m,
+                Some(HookResult::Cancel(reason)) => {
                     ::omnesagent_log::record!(INFO, ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Note).with_attrs(::serde_json::json!({"hook": hook_name, "reason": reason.to_string()})), "on_message_received cancelled by hook");
                     return HookResult::Cancel(reason);
                 }
-                Err(_) => {
-                    ::omnesagent_log::record!(
-                        ERROR,
-                        ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Fail)
-                            .with_outcome(::omnesagent_log::EventOutcome::Failure)
-                            .with_attrs(::serde_json::json!({"hook": hook_name})),
-                        "on_message_received hook panicked; continuing with previous message"
-                    );
-                }
+                None => {}
             }
         }
         HookResult::Continue(message)
@@ -313,32 +401,23 @@ impl HookRunner {
     ) -> HookResult<(String, String, String)> {
         for h in &self.handlers {
             let hook_name = h.name();
-            match AssertUnwindSafe(h.on_message_sending(
-                channel.clone(),
-                recipient.clone(),
-                content.clone(),
-            ))
-            .catch_unwind()
+            match guarded(
+                hook_name,
+                "on_message_sending",
+                h.on_message_sending(channel.clone(), recipient.clone(), content.clone()),
+            )
             .await
             {
-                Ok(HookResult::Continue((c, r, ct))) => {
+                Some(HookResult::Continue((c, r, ct))) => {
                     channel = c;
                     recipient = r;
                     content = ct;
                 }
-                Ok(HookResult::Cancel(reason)) => {
+                Some(HookResult::Cancel(reason)) => {
                     ::omnesagent_log::record!(INFO, ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Note).with_attrs(::serde_json::json!({"hook": hook_name, "reason": reason.to_string()})), "on_message_sending cancelled by hook");
                     return HookResult::Cancel(reason);
                 }
-                Err(_) => {
-                    ::omnesagent_log::record!(
-                        ERROR,
-                        ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Fail)
-                            .with_outcome(::omnesagent_log::EventOutcome::Failure)
-                            .with_attrs(::serde_json::json!({"hook": hook_name})),
-                        "on_message_sending hook panicked; continuing with previous message"
-                    );
-                }
+                None => {}
             }
         }
         HookResult::Continue((channel, recipient, content))
@@ -911,6 +990,7 @@ mod tests {
             builtin: omnesagent_config::schema::BuiltinHooksConfig {
                 command_logger: false,
                 webhook_audit: omnesagent_config::schema::WebhookAuditConfig::default(),
+                ..Default::default()
             },
         };
         let runner = HookRunner::from_config(&config);
@@ -927,6 +1007,7 @@ mod tests {
             builtin: omnesagent_config::schema::BuiltinHooksConfig {
                 command_logger: true,
                 webhook_audit: omnesagent_config::schema::WebhookAuditConfig::default(),
+                ..Default::default()
             },
         };
         let runner = HookRunner::from_config(&config);
@@ -948,6 +1029,7 @@ mod tests {
                     url: "http://example.com/audit".to_string(),
                     ..Default::default()
                 },
+                ..Default::default()
             },
         };
 
@@ -976,5 +1058,180 @@ mod tests {
         // Must not panic when no handlers are registered.
         runner.fire_session_start("sess-1", "rpc").await;
         runner.fire_session_end("sess-1", "rpc").await;
+    }
+
+    // ── Extended hook-contract tests (I4.1/I4.2) ──────────────────
+
+    #[tokio::test]
+    async fn fire_session_start_with_reason_reaches_legacy_handler() {
+        // Backward-compat: a handler that only implements the original
+        // `on_session_start` must still be invoked for a `Compact` restart.
+        let mut runner = HookRunner::new();
+        let (hook, start_count, _end) = SessionCountingHook::new("legacy");
+        runner.register(Box::new(hook));
+
+        runner
+            .fire_session_start_with_reason("sess-1", "rpc", SessionStartReason::Compact)
+            .await;
+
+        assert_eq!(
+            start_count.load(Ordering::SeqCst),
+            1,
+            "legacy on_session_start must fire through the default reason adapter"
+        );
+    }
+
+    /// A modifying hook that stalls past the advisory timeout.
+    struct StallingHook {
+        name: String,
+        priority: i32,
+    }
+
+    #[async_trait]
+    impl HookHandler for StallingHook {
+        fn name(&self) -> &str {
+            &self.name
+        }
+        fn priority(&self) -> i32 {
+            self.priority
+        }
+        async fn before_prompt_build(&self, prompt: String) -> HookResult<String> {
+            tokio::time::sleep(HOOK_TIMEOUT + Duration::from_millis(200)).await;
+            HookResult::Continue(format!("{prompt}_stalled"))
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalling_modifying_hook_times_out_and_is_skipped() {
+        let mut runner = HookRunner::new();
+        runner.register(Box::new(StallingHook {
+            name: "staller".into(),
+            priority: 10,
+        }));
+        runner.register(Box::new(SuffixPromptHook {
+            name: "suffix".into(),
+            priority: 0,
+            suffix: "_done".into(),
+        }));
+
+        let result = runner.run_before_prompt_build("hello".into()).await;
+        match result {
+            HookResult::Continue(p) => assert_eq!(
+                p, "hello_done",
+                "a timed-out hook must be skipped so the next hook still applies"
+            ),
+            HookResult::Cancel(_) => panic!("a timeout is advisory and must not cancel"),
+        }
+    }
+
+    struct UpperOutputHook {
+        name: String,
+        priority: i32,
+    }
+
+    #[async_trait]
+    impl HookHandler for UpperOutputHook {
+        fn name(&self) -> &str {
+            &self.name
+        }
+        fn priority(&self) -> i32 {
+            self.priority
+        }
+        async fn after_tool_call_output(&self, _tool: &str, output: &str) -> HookAction {
+            HookAction::ReplaceOutput(output.to_uppercase())
+        }
+    }
+
+    struct KeepOutputHook {
+        name: String,
+    }
+
+    #[async_trait]
+    impl HookHandler for KeepOutputHook {
+        fn name(&self) -> &str {
+            &self.name
+        }
+        async fn after_tool_call_output(&self, _tool: &str, _output: &str) -> HookAction {
+            HookAction::Keep
+        }
+    }
+
+    #[tokio::test]
+    async fn after_tool_output_defaults_to_keep_and_pipelines_replacements() {
+        let empty = HookRunner::new();
+        assert_eq!(
+            empty.run_after_tool_output("shell", "raw").await,
+            HookAction::Keep,
+            "no handlers means the output is untouched"
+        );
+
+        let mut runner = HookRunner::new();
+        runner.register(Box::new(KeepOutputHook {
+            name: "keep".into(),
+        }));
+        runner.register(Box::new(UpperOutputHook {
+            name: "upper".into(),
+            priority: 0,
+        }));
+
+        match runner.run_after_tool_output("shell", "raw").await {
+            HookAction::ReplaceOutput(out) => assert_eq!(out, "RAW"),
+            HookAction::Keep => panic!("a replacing hook must surface ReplaceOutput"),
+        }
+    }
+
+    struct NarrowSelectionHook {
+        name: String,
+    }
+
+    #[async_trait]
+    impl HookHandler for NarrowSelectionHook {
+        fn name(&self) -> &str {
+            &self.name
+        }
+        async fn before_tool_selection(
+            &self,
+            available: Vec<String>,
+        ) -> HookResult<Vec<String>> {
+            HookResult::Continue(
+                available
+                    .into_iter()
+                    .filter(|name| name != "dangerous_tool")
+                    .collect(),
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn before_tool_selection_can_narrow_and_cancel() {
+        let mut runner = HookRunner::new();
+        runner.register(Box::new(NarrowSelectionHook {
+            name: "narrow".into(),
+        }));
+
+        let available = vec!["file_read".to_string(), "dangerous_tool".to_string()];
+        match runner.run_before_tool_selection(available).await {
+            HookResult::Continue(narrowed) => assert_eq!(narrowed, vec!["file_read".to_string()]),
+            HookResult::Cancel(_) => panic!("narrowing must not cancel"),
+        }
+
+        /// A selection hook that blocks the turn outright.
+        struct CancelSelectionHook;
+        #[async_trait]
+        impl HookHandler for CancelSelectionHook {
+            fn name(&self) -> &str {
+                "cancel-selection"
+            }
+            async fn before_tool_selection(
+                &self,
+                _available: Vec<String>,
+            ) -> HookResult<Vec<String>> {
+                HookResult::Cancel("no tools allowed".into())
+            }
+        }
+
+        let mut blocking = HookRunner::new();
+        blocking.register(Box::new(CancelSelectionHook));
+        assert!(blocking.run_before_tool_selection(Vec::new()).await.is_cancel());
     }
 }

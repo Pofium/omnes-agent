@@ -177,7 +177,7 @@ pub(crate) async fn prepare_tool_calls(
 
         let requires_prompt = ctx
             .approval
-            .map(|mgr| mgr.needs_approval(&tool_name))
+            .map(|mgr| mgr.needs_approval_for_args(&tool_name, &tool_args))
             .unwrap_or(false);
         let reentrant_agent_tool =
             crate::tools::REENTRANT_AGENT_TOOLS.contains(&tool_name.as_str());

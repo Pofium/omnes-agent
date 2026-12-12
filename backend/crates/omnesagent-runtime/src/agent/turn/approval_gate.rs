@@ -26,7 +26,7 @@ pub(crate) async fn gate_tool_approval(
 ) -> ApprovalGateOutcome {
     let mut approval_requirement = ctx
         .approval
-        .map(|mgr| mgr.approval_requirement(tool_name))
+        .map(|mgr| mgr.approval_requirement_for_args(tool_name, tool_args))
         .unwrap_or(ApprovalRequirement::NotRequired);
     if let Some(mgr) = ctx.approval
         && approval_requirement == ApprovalRequirement::Prompt

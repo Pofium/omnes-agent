@@ -41,6 +41,14 @@ pub struct RiskProfileConfig {
     pub auto_approve: Vec<String>,
     /// Tools that always require approval in this profile.
     pub always_ask: Vec<String>,
+    /// Downgrade an otherwise auto-approved tool call to interactive approval
+    /// when it would create or modify a build/CI definition file
+    /// (`Cargo.toml`, `Cargo.lock`, `build.rs`, `Dockerfile`, `Makefile`,
+    /// `.github/workflows/*`, `package.json`, `pubspec.yaml`) — even under
+    /// `Full` autonomy. Default: `true`. The `yolo` preset opts out (`false`)
+    /// so it keeps its documented "no approval gates" contract.
+    #[serde(default = "default_true")]
+    pub protect_build_files: bool,
     /// Extra directory roots the agent may access.
     #[serde(alias = "allowed_path", alias = "allowed_paths")]
     pub allowed_roots: Vec<String>,
@@ -126,6 +134,7 @@ impl Default for RiskProfileConfig {
             shell_env_passthrough: vec![],
             auto_approve: default_auto_approve(),
             always_ask: default_always_ask(),
+            protect_build_files: true,
             allowed_roots: Vec::new(),
             delegation_policy: DelegationPolicy::default(),
             approval_route: None,

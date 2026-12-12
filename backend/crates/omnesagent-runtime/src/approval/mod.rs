@@ -94,6 +94,9 @@ pub struct ApprovalManager {
     /// When `true`, shell calls in non-interactive mode still enter the outer
     /// approval flow because a real client approval channel exists.
     non_interactive_shell_requires_approval: bool,
+    /// When `true`, calls that would create or modify a build/CI definition
+    /// file are downgraded to interactive approval even under `Full` autonomy.
+    protect_build_files: bool,
     /// Session-scoped allowlist built from "Always" responses.
     session_allowlist: Mutex<HashSet<String>>,
     /// Audit trail of approval decisions.
@@ -109,6 +112,7 @@ impl ApprovalManager {
             autonomy_level: risk_profile.level,
             non_interactive: false,
             non_interactive_shell_requires_approval: false,
+            protect_build_files: risk_profile.protect_build_files,
             session_allowlist: Mutex::new(HashSet::new()),
             audit_log: Mutex::new(Vec::new()),
         }
@@ -121,6 +125,7 @@ impl ApprovalManager {
             autonomy_level: risk_profile.level,
             non_interactive: true,
             non_interactive_shell_requires_approval: false,
+            protect_build_files: risk_profile.protect_build_files,
             session_allowlist: Mutex::new(HashSet::new()),
             audit_log: Mutex::new(Vec::new()),
         }
@@ -133,6 +138,7 @@ impl ApprovalManager {
             autonomy_level: risk_profile.level,
             non_interactive: true,
             non_interactive_shell_requires_approval: true,
+            protect_build_files: risk_profile.protect_build_files,
             session_allowlist: Mutex::new(HashSet::new()),
             audit_log: Mutex::new(Vec::new()),
         }
@@ -155,6 +161,7 @@ impl ApprovalManager {
             autonomy_level: risk_profile.level,
             non_interactive: self.non_interactive,
             non_interactive_shell_requires_approval: self.non_interactive_shell_requires_approval,
+            protect_build_files: risk_profile.protect_build_files,
             session_allowlist: Mutex::new(HashSet::new()),
             audit_log: Mutex::new(Vec::new()),
         }
@@ -208,6 +215,47 @@ impl ApprovalManager {
 
         // Default: supervised mode requires approval.
         ApprovalRequirement::Prompt
+    }
+
+    /// Argument-aware variant of [`Self::approval_requirement`]. When
+    /// `protect_build_files` is enabled, a call that would create or modify a
+    /// build/CI definition file is downgraded from an auto-approval to
+    /// [`ApprovalRequirement::Prompt`] — even under `Full` autonomy — and the
+    /// reason is written to the log. Calls that already require a prompt, or
+    /// that are not required at all (e.g. read-only autonomy), are unchanged.
+    #[must_use]
+    pub fn approval_requirement_for_args(
+        &self,
+        tool_name: &str,
+        args: &serde_json::Value,
+    ) -> ApprovalRequirement {
+        let base = self.approval_requirement(tool_name);
+        if self.protect_build_files
+            && base == ApprovalRequirement::Approved
+            && let Some(target) = protected_build_file_for_call(tool_name, args)
+        {
+            ::omnesagent_log::record!(
+                WARN,
+                ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Fail)
+                    .with_category(::omnesagent_log::EventCategory::Tool)
+                    .with_outcome(::omnesagent_log::EventOutcome::Failure)
+                    .with_attrs(::serde_json::json!({
+                        "tool": tool_name,
+                        "target": target,
+                        "reason": "build_file_protection",
+                    })),
+                "Build file protection downgraded tool call to approval"
+            );
+            return ApprovalRequirement::Prompt;
+        }
+        base
+    }
+
+    /// Boolean convenience wrapper around
+    /// [`Self::approval_requirement_for_args`].
+    #[must_use]
+    pub fn needs_approval_for_args(&self, tool_name: &str, args: &serde_json::Value) -> bool {
+        self.approval_requirement_for_args(tool_name, args) == ApprovalRequirement::Prompt
     }
 
     /// Record an approval decision and update session state.
@@ -332,6 +380,121 @@ fn read_approval_line_from<R: BufRead>(mut reader: R) -> io::Result<String> {
     let mut line = String::new();
     reader.read_line(&mut line)?;
     Ok(line)
+}
+
+// ── Build File Protection ────────────────────────────────────────
+
+/// Lowercased basenames of build / CI definition files whose creation or
+/// modification is downgraded to interactive approval when the active profile
+/// enables `protect_build_files`.
+const PROTECTED_BUILD_FILE_NAMES: &[&str] = &[
+    "cargo.toml",
+    "cargo.lock",
+    "build.rs",
+    "dockerfile",
+    "makefile",
+    "package.json",
+    "pubspec.yaml",
+];
+
+/// Lowercased path fragment matching CI workflow definitions.
+const PROTECTED_BUILD_FILE_FRAGMENT: &str = ".github/workflows/";
+
+/// Tools whose `path`-style argument names a file they create or mutate.
+const FILE_MUTATION_TOOL_NAMES: &[&str] = &[
+    "file_write",
+    "file_edit",
+    "file_append",
+    "file_create",
+    "apply_patch",
+    "str_replace",
+];
+
+/// Shell verbs that mutate a referenced file, used together with a protected
+/// build-file reference to decide whether a shell command touches a build file.
+const SHELL_MUTATION_VERBS: &[&str] = &[
+    "rm", "mv", "cp", "sed", "tee", "truncate", "touch", "install", "dd", "patch", "del", "erase",
+    "copy", "move", "ren", "rename",
+];
+
+/// Normalize a path or command fragment for build-file matching: backslashes
+/// to forward slashes and ASCII-lowercased.
+fn normalize_build_path(raw: &str) -> String {
+    raw.replace('\\', "/").to_ascii_lowercase()
+}
+
+/// Extract the target path from a file tool's arguments, trying the argument
+/// names used by the file mutation tools.
+fn tool_argument_path(args: &serde_json::Value) -> Option<&str> {
+    ["path", "file_path", "filepath", "target", "file", "filename"]
+        .iter()
+        .find_map(|key| args.get(*key).and_then(serde_json::Value::as_str))
+}
+
+/// True when `raw` names a protected build/CI definition file.
+fn is_protected_build_path(raw: &str) -> bool {
+    let normalized = normalize_build_path(raw);
+    if normalized.contains(PROTECTED_BUILD_FILE_FRAGMENT) {
+        return true;
+    }
+    let basename = normalized.rsplit('/').next().unwrap_or("");
+    PROTECTED_BUILD_FILE_NAMES.contains(&basename)
+}
+
+/// True when a shell command references a protected build file.
+fn shell_references_protected_build_file(command: &str) -> bool {
+    let normalized = normalize_build_path(command);
+    if normalized.contains(PROTECTED_BUILD_FILE_FRAGMENT) {
+        return true;
+    }
+    normalized
+        .split(|c: char| {
+            c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '<' | '>' | '"' | '\'' | ',' | '$')
+        })
+        .filter(|token| !token.is_empty())
+        .any(|token| {
+            let basename = token.rsplit('/').next().unwrap_or(token);
+            PROTECTED_BUILD_FILE_NAMES.contains(&basename)
+        })
+}
+
+/// True when a shell command both references a protected build file and looks
+/// like it mutates it (a write redirection or a known mutating verb).
+fn shell_touches_protected_build_file(command: &str) -> bool {
+    if !shell_references_protected_build_file(command) {
+        return false;
+    }
+    if command.contains('>') {
+        return true;
+    }
+    command
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '$'))
+        .filter(|token| !token.is_empty())
+        .map(normalize_build_path)
+        .any(|token| {
+            let verb = token.rsplit('/').next().unwrap_or("");
+            SHELL_MUTATION_VERBS.contains(&verb)
+        })
+}
+
+/// Identify a protected build/CI file that the tool call would create or
+/// modify. Returns a short description of the match (path or command) for
+/// logging, or `None` when the call does not touch a protected file.
+fn protected_build_file_for_call(tool_name: &str, args: &serde_json::Value) -> Option<String> {
+    if FILE_MUTATION_TOOL_NAMES.contains(&tool_name) {
+        let path = tool_argument_path(args)?;
+        if is_protected_build_path(path) {
+            return Some(path.to_string());
+        }
+        return None;
+    }
+    if tool_name == "shell" {
+        let command = args.get("command").and_then(serde_json::Value::as_str)?;
+        if shell_touches_protected_build_file(command) {
+            return Some(command.to_string());
+        }
+    }
+    None
 }
 
 pub fn summarize_args(args: &serde_json::Value) -> String {
@@ -1053,5 +1216,147 @@ mod tests {
                 "redaction missed {leaked:?}: {summary}"
             );
         }
+    }
+
+    // ── Build File Protection ────────────────────────────────
+
+    fn args_with_path(path: &str) -> serde_json::Value {
+        serde_json::json!({ "path": path })
+    }
+
+    #[test]
+    fn build_file_protection_prompts_under_full_autonomy() {
+        let mgr = ApprovalManager::from_risk_profile(&full_config());
+        for path in [
+            "Cargo.toml",
+            "crates/foo/Cargo.lock",
+            "build.rs",
+            "Dockerfile",
+            "Makefile",
+            "package.json",
+            "pubspec.yaml",
+            ".github/workflows/ci.yml",
+        ] {
+            for tool in ["file_write", "file_edit"] {
+                assert_eq!(
+                    mgr.approval_requirement_for_args(tool, &args_with_path(path)),
+                    ApprovalRequirement::Prompt,
+                    "{tool} on {path} must require approval even under Full autonomy"
+                );
+                assert!(mgr.needs_approval_for_args(tool, &args_with_path(path)));
+            }
+        }
+    }
+
+    #[test]
+    fn build_file_protection_normalizes_windows_paths_and_case() {
+        let mgr = ApprovalManager::from_risk_profile(&full_config());
+        assert_eq!(
+            mgr.approval_requirement_for_args(
+                "file_write",
+                &args_with_path(r"C:\repo\SUBDIR\CARGO.TOML")
+            ),
+            ApprovalRequirement::Prompt
+        );
+        assert_eq!(
+            mgr.approval_requirement_for_args(
+                "file_edit",
+                &serde_json::json!({ "file_path": ".github\\workflows\\release.yml" })
+            ),
+            ApprovalRequirement::Prompt
+        );
+    }
+
+    #[test]
+    fn build_file_protection_leaves_ordinary_files_auto_approved() {
+        let mgr = ApprovalManager::from_risk_profile(&full_config());
+        for path in ["src/main.rs", "docs/readme.md", "config/app.toml"] {
+            assert_eq!(
+                mgr.approval_requirement_for_args("file_write", &args_with_path(path)),
+                ApprovalRequirement::Approved,
+                "{path} is not a build file and must stay auto-approved under Full autonomy"
+            );
+        }
+    }
+
+    #[test]
+    fn build_file_protection_can_be_disabled_by_config() {
+        let config = RiskProfileConfig {
+            level: AutonomyLevel::Full,
+            protect_build_files: false,
+            ..RiskProfileConfig::default()
+        };
+        let mgr = ApprovalManager::from_risk_profile(&config);
+        assert_eq!(
+            mgr.approval_requirement_for_args("file_write", &args_with_path("Cargo.toml")),
+            ApprovalRequirement::Approved,
+            "protect_build_files = false must restore silent auto-approval"
+        );
+    }
+
+    #[test]
+    fn build_file_protection_gates_shell_mutations() {
+        let mgr = ApprovalManager::from_risk_profile(&full_config());
+        for command in [
+            "echo x > Cargo.toml",
+            "rm -f Dockerfile",
+            "sed -i 's/a/b/' package.json",
+            "git checkout .; cp tmp Cargo.lock",
+        ] {
+            assert_eq!(
+                mgr.approval_requirement_for_args("shell", &serde_json::json!({ "command": command })),
+                ApprovalRequirement::Prompt,
+                "shell command `{command}` mutates a build file and must prompt"
+            );
+        }
+    }
+
+    #[test]
+    fn build_file_protection_ignores_read_only_shell_references() {
+        let mgr = ApprovalManager::from_risk_profile(&full_config());
+        for command in ["cat Cargo.toml", "cargo build --release", "git status"] {
+            assert_eq!(
+                mgr.approval_requirement_for_args("shell", &serde_json::json!({ "command": command })),
+                ApprovalRequirement::Approved,
+                "read-only shell command `{command}` must not be gated"
+            );
+        }
+    }
+
+    #[test]
+    fn build_file_protection_is_a_noop_when_the_tool_already_prompts() {
+        // Under Supervised, `file_write` already requires approval; adding the
+        // build-file signal must not change the outcome.
+        let mgr = ApprovalManager::from_risk_profile(&supervised_config());
+        assert_eq!(
+            mgr.approval_requirement_for_args("file_write", &args_with_path("Cargo.toml")),
+            ApprovalRequirement::Prompt
+        );
+        assert_eq!(
+            mgr.approval_requirement_for_args("file_write", &args_with_path("src/main.rs")),
+            ApprovalRequirement::Prompt
+        );
+    }
+
+    #[test]
+    fn protected_build_file_detection_matches_expected_inputs() {
+        assert!(is_protected_build_path("Cargo.toml"));
+        assert!(is_protected_build_path(r"a\b\Dockerfile"));
+        assert!(is_protected_build_path(".github/workflows/ci.yml"));
+        assert!(!is_protected_build_path("src/cargo.toml.bak"));
+        assert!(!is_protected_build_path("docs/Dockerfile.md"));
+
+        assert_eq!(
+            protected_build_file_for_call("file_write", &args_with_path("Cargo.toml")),
+            Some("Cargo.toml".to_string())
+        );
+        assert_eq!(
+            protected_build_file_for_call("file_read", &args_with_path("Cargo.toml")),
+            None
+        );
+        assert_eq!(
+            protected_build_file_for_call("shell", &serde_json::json!({ "command": "cat Cargo.toml" })),
+            None
+        );
     }
 }
