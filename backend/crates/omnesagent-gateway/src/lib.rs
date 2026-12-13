@@ -4033,6 +4033,27 @@ async fn handle_admin_reload(
         ));
     };
 
+    // Validate the on-disk config.toml before tearing down the running daemon (#12779).
+    let config_path = state.config.read().config_path.clone();
+    if config_path.exists() {
+        let raw = std::fs::read_to_string(&config_path).map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": format!("Failed to read config before reload: {e}")
+                })),
+            )
+        })?;
+        if let Err(e) = toml::from_str::<omnesagent_config::schema::Config>(&raw) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": format!("Invalid config.toml on disk; reload aborted: {e}")
+                })),
+            ));
+        }
+    }
+
     ::omnesagent_log::record!(
         INFO,
         ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Note),

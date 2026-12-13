@@ -7803,6 +7803,21 @@ async fn process_channel_message_body(
                 &ctx.prompt_config.security.leak_detection,
                 outbound_content_format_for_channel(&msg.channel),
             );
+            // Suppress literal `NO_REPLY` / `NO_REPLY[...]` sentinel responses
+            // so internal no-reply tokens are never delivered to end users (#11739).
+            if !sanitized_response.trim().is_empty()
+                && matches!(
+                    parse_reply_intent(&sanitized_response),
+                    AssistantChannelOutcome::NoReply { .. }
+                )
+            {
+                if let (Some(channel), Some(draft_id)) =
+                    (target_channel.as_ref(), draft_message_id.as_deref())
+                {
+                    let _ = channel.cancel_draft(&msg.reply_target, draft_id).await;
+                }
+                return;
+            }
             let mut delivered_response =
                 if sanitized_response.is_empty() && !outbound_response.trim().is_empty() {
                     channel_runtime_cli_string("channel-runtime-malformed-tool-output")
