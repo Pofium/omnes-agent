@@ -417,26 +417,26 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 - **Files likely touched:** `backend/crates/omnesagent-tools/src/glob_search.rs`
 - **Estimated scope:** S (1 file)
 
-#### Task 7B.2: Hardening MCP — path checks, SSE origin confinement и описания тулов (`#12800`, `#12149`, `#12950`)
+#### Task 7B.2: Hardening MCP — path checks, SSE origin confinement и описания тулов (`#12800`, `#12149`, `#12950`) — ✅ ВЫПОЛНЕНО (`e90b09e56`)
 - **Description:** Добавить проверку файловых аргументов MCP-инструментов через `SecurityPolicy`, ограничить SSE-эндпоинты и редиректы origin'ом MCP-сервера, и убедиться, что все описания MCP-инструментов проходят fence/scrub/length-bound.
 - **Acceptance criteria:**
-  - [ ] Вызов MCP-инструмента с путём вне `SecurityPolicy` отклоняется до отправки на сервер.
-  - [ ] Редирект или SSE-endpoint на другой host/scheme/port отклоняется.
-  - [ ] Недоверенные описания MCP-инструментов санитизируются и ограничиваются по длине.
+  - [x] Вызов MCP-инструмента с путём вне `SecurityPolicy` отклоняется до отправки на сервер.
+  - [x] Редирект или SSE-endpoint на другой host/scheme/port отклоняется.
+  - [x] Недоверенные описания MCP-инструментов санитизируются и ограничиваются по длине.
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-tools --lib mcp`
+  - [x] `cargo test -p omnesagent-tools --lib mcp` (17/17 зелёные)
 - **Dependencies:** Task 7B.1
 - **Files likely touched:** `backend/crates/omnesagent-tools/src/mcp_transport.rs`, `backend/crates/omnesagent-tools/src/mcp_context.rs`, `backend/crates/omnesagent-tools/src/mcp_tool.rs`
 - **Estimated scope:** M (3–4 files)
 
-#### Task 7B.3: `cap-std` handles в `file_edit` и read-check перед upload/edit (`#12949`, `#12151`)
+#### Task 7B.3: `cap-std` handles в `file_edit` и read-check перед upload/edit (`#12949`, `#12151`) — ✅ ВЫПОЛНЕНО (`99e87ea1e`)
 - **Description:** Перевести чтение и атомарную запись в `file_edit.rs` на `cap-std` handles (защита от TOCTOU/symlink-swap) и требовать проверку права чтения перед `file_upload` и `file_edit`.
 - **Acceptance criteria:**
-  - [ ] `file_edit` выполняет чтение и запись через `cap-std` без TOCTOU-окна.
-  - [ ] Попытка редактирования или загрузки файла без read-доступа отклоняется с ошибкой политики.
+  - [x] `file_edit` выполняет чтение и запись через `cap-std` без TOCTOU-окна.
+  - [x] Попытка редактирования или загрузки файла без read-доступа отклоняется с ошибкой политики.
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-tools --lib file_edit`
-  - [ ] `cargo test -p omnesagent-tools --lib file_upload`
+  - [x] `cargo test -p omnesagent-tools --lib file_edit` (40/40 `file_edit`+`file_upload` зелёные)
+  - [x] `cargo test -p omnesagent-tools --lib file_upload`
 - **Dependencies:** Task 7B.1
 - **Files likely touched:** `backend/crates/omnesagent-tools/src/file_edit.rs`, `backend/crates/omnesagent-tools/src/file_upload.rs`
 - **Estimated scope:** S (2 files)
@@ -454,7 +454,7 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 - **Files likely touched:** `backend/crates/omnesagent-tools/src/browser.rs`, `backend/crates/omnesagent-tools/src/git_operations.rs`, `backend/crates/omnesagent-providers/src/multimodal.rs`
 - **Estimated scope:** M (3–5 files)
 
-#### Task 7B.5: Ограничение тел ответов и приватность логов `web_search` / HTTP-каналов / WebP (`#13236`, `#13138`, `#12925`, `#12180`)
+#### Task 7B.5: Ограничение тел ответов и приватность логов `web_search` / HTTP-каналов / WebP (`#13236`, `#13138`, `#12925`, `#12180`) — 🟡 ЧАСТИЧНО (`578fae320`: `web_search` 2 MiB cap закрыт, 89/89 тестов)
 - **Description:** Ввести жёсткий лимит чтения тела ответа во всех провайдерах `web_search` и HTTP-каналах (защита от OOM), ограничить декодирование WebP→PNG per-image cap'ом и убрать plaintext-логирование поисковых запросов `web_search`.
 - **Acceptance criteria:**
   - [ ] Превышение лимита тела ответа прерывает чтение без аллокации всего буфера.
@@ -479,7 +479,7 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 - **Files likely touched:** `backend/crates/omnesagent-config/src/policy.rs`
 - **Estimated scope:** M (1–2 files, высокая плотность логики)
 
-#### Task 7B.7: Proxy env UB, права `0600`, OTP replay & audit downgrade (`#12794`) + `estop` refusal (`#12491`)
+#### Task 7B.7: Proxy env UB, права `0600`, OTP replay & audit downgrade (`#12794`) + `estop` refusal (`#12491`) — 🟡 ЧАСТИЧНО (`#12491` `estop` refusal закрыт, `cargo check --bin omnesagent` OK)
 - **Description:** Устранить UB при мутации proxy env в многопоточном рантайме, форсировать права `0600` (и эквивалентный ACL) при записи секретов/конфигов/аудита, закрыть OTP replay и audit downgrade, а также отклонять команду `estop` в CLI до появления runtime-enforcement.
 - **Acceptance criteria:**
   - [ ] В коде нет небезопасного `set_var` для live proxy env.
