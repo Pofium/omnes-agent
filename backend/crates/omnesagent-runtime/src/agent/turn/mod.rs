@@ -12,6 +12,7 @@ pub(crate) mod history_append;
 pub(crate) mod history_window;
 pub(crate) mod knobs;
 pub(crate) mod max_iter;
+pub(crate) mod moim;
 pub(crate) mod outcome;
 pub(crate) mod parse_response;
 pub(crate) mod post_exec;
@@ -19,10 +20,12 @@ pub(crate) mod progress;
 pub(crate) mod protocol_detect;
 pub(crate) mod provider_call;
 pub(crate) mod redact;
+pub(crate) mod repetition;
 pub(crate) mod results_collect;
 pub(crate) mod steering;
 pub(crate) mod stream_consume;
 pub(crate) mod stream_guard;
+pub(crate) mod thinking_recovery;
 pub(crate) mod tool_specs;
 pub(crate) mod vision_route;
 
@@ -743,6 +746,8 @@ async fn run_tool_call_loop_impl<'a>(
     let mut last_guard_suppressed_text: Option<String> = None;
     let mut prompt_approval_tool_signatures: HashSet<(String, String)> = HashSet::new();
     let mut auto_continue_rounds: usize = 0;
+    let mut thinking_recovery = thinking_recovery::ThinkingRecovery::new();
+    let mut repetition_inspector = repetition::RepetitionInspector::default();
 
     // Shared-ref context for the turn step functions. Every `&mut` the loop
     // owns stays a loop local passed as an explicit argument (RUN_SHEET
@@ -1084,6 +1089,23 @@ async fn run_tool_call_loop_impl<'a>(
             &mut provider_request_messages,
             use_native_tools,
         );
+        // MOIM (Goose Ф-I9.1): inject ephemeral <turn-context> / <turn-budget>
+        // on iteration > 0 or when budget is low so single-shot prompts remain
+        // untouched while multi-step turns get minute-rounded time and budget alerts.
+        if iteration > 0 || moim::is_turn_budget_low(iteration, max_iterations) {
+            let moim_workspace_dir =
+                config.map(|cfg| cfg.agent_workspace_dir(agent_alias.unwrap_or_default()));
+            moim::inject_moim_message(
+                &mut provider_request_messages,
+                moim::MoimInput {
+                    iteration,
+                    max_iterations,
+                    context_limit: model_context_window,
+                    working_directory: moim_workspace_dir.as_deref(),
+                    now_utc: chrono::Utc::now(),
+                },
+            );
+        }
 
         // Fail closed on the local budget BEFORE announcing the request.
         // `announce_llm_request` emits the user-visible `WaitingOnModel`
@@ -1207,6 +1229,7 @@ async fn run_tool_call_loop_impl<'a>(
             protocol_suppressed,
             response_streamed_live,
             reported_input_tokens,
+            has_reasoning,
             response_usage,
         ) = match chat_result {
             Ok(resp) => {
@@ -1232,6 +1255,7 @@ async fn run_tool_call_loop_impl<'a>(
                     streamed_protocol_suppressed,
                     streamed_live_deltas,
                     interpreted.input_tokens,
+                    interpreted.has_reasoning,
                     interpreted.usage,
                 )
             }
@@ -1451,6 +1475,33 @@ async fn run_tool_call_loop_impl<'a>(
         }
 
         if tool_calls.is_empty() {
+            // ThinkingRecovery (Goose Ф-I9.2): auto-continue when the model
+            // emitted only reasoning/thinking with no visible text or tool calls.
+            if let thinking_recovery::ThinkingRecoveryDecision::Recover {
+                attempt,
+                continuation_prompt,
+            } = thinking_recovery.evaluate(&response_text, &display_text, has_reasoning)
+            {
+                ::omnesagent_log::record!(
+                    INFO,
+                    ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Retry)
+                        .with_category(::omnesagent_log::EventCategory::Agent)
+                        .with_outcome(::omnesagent_log::EventOutcome::Success)
+                        .with_attrs(::serde_json::json!({
+                            "attempt": attempt,
+                            "max_attempts": thinking_recovery::MAX_THINKING_RECOVERY_ATTEMPTS,
+                            "iteration": iteration + 1,
+                            "trace_id": turn_id,
+                        })),
+                    "ThinkingRecovery triggered for thinking-only response"
+                );
+                if !assistant_history_content.trim().is_empty() {
+                    turn_state.push_dual(ChatMessage::assistant(assistant_history_content));
+                }
+                turn_state.push_dual(ChatMessage::user(continuation_prompt));
+                continue;
+            }
+
             // Seamless auto-continue check: if the response was cut off mid-thought or mid-code-block,
             // automatically request continuation without bothering the user.
             let truncation = crate::agent::orchestrator::analyze_truncation(&response_text);
@@ -1591,6 +1642,7 @@ async fn run_tool_call_loop_impl<'a>(
             &tool_calls,
             &mut seen_tool_signatures,
             &mut prompt_approval_tool_signatures,
+            &mut repetition_inspector,
             iteration,
             knobs.dedup_enabled,
         )

@@ -116,6 +116,8 @@ pub(crate) struct InterpretedResponse {
     pub(crate) native_tool_calls: Vec<ToolCall>,
     pub(crate) parse_issue_detected: bool,
     pub(crate) input_tokens: Option<u64>,
+    /// Whether the provider response carried non-empty structured `reasoning_content`.
+    pub(crate) has_reasoning: bool,
     /// Full cumulative provider usage.  The caller records this as rejected
     /// when protocol classification rejects the response.
     pub(crate) usage: Option<omnesagent_providers::traits::TokenUsage>,
@@ -318,6 +320,9 @@ pub(crate) async fn interpret_chat_response(
         )
     };
 
+    let has_reasoning = reasoning_content
+        .as_deref()
+        .is_some_and(|r| !r.trim().is_empty());
     let native_calls = resp.tool_calls;
     InterpretedResponse {
         response_text,
@@ -327,6 +332,7 @@ pub(crate) async fn interpret_chat_response(
         native_tool_calls: native_calls,
         parse_issue_detected: parse_issue.is_some(),
         input_tokens: resp_input_tokens,
+        has_reasoning,
         usage: resp.usage,
     }
 }

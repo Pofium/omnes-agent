@@ -93,6 +93,7 @@ pub(crate) async fn prepare_tool_calls(
     tool_calls: &[ParsedToolCall],
     seen_tool_signatures: &mut HashSet<(String, String)>,
     prompt_approval_tool_signatures: &mut HashSet<(String, String)>,
+    repetition_inspector: &mut super::repetition::RepetitionInspector,
     iteration: usize,
     dedup_enabled: bool,
 ) -> Result<PreparedToolCalls> {
@@ -174,6 +175,52 @@ pub(crate) async fn prepare_tool_calls(
         );
 
         crate::agent::set_runtime_approved_arg(&tool_name, &mut tool_args, false);
+
+        // ── Repetition guard (Goose Ф-I9.3) ─────────────────────────────
+        if let super::repetition::RepetitionVerdict::Interrupt {
+            consecutive_count,
+            explanation,
+        } = repetition_inspector.inspect(&tool_name, &tool_args)
+        {
+            ::omnesagent_log::record!(
+                WARN,
+                ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Cancel)
+                    .with_category(::omnesagent_log::EventCategory::Tool)
+                    .with_outcome(::omnesagent_log::EventOutcome::Failure)
+                    .with_attrs(::serde_json::json!({
+                        "model": ctx.model,
+                        "iteration": iteration + 1,
+                        "tool": tool_name,
+                        "arguments": scrub_credentials(&tool_args.to_string()),
+                        "consecutive_count": consecutive_count,
+                        "repetition_interrupted": true,
+                        "trace_id": ctx.turn_id,
+                    })),
+                "tool_call_repetition_interrupted"
+            );
+            if let Some(tx) = ctx.on_delta {
+                let _ = tx
+                    .send(StreamDelta::Status(format!(
+                        "\u{274c} {}: {}\n",
+                        tool_name,
+                        truncate_with_ellipsis(&scrub_credentials(&explanation), 200)
+                    )))
+                    .await;
+            }
+            let outcome = ToolExecutionOutcome {
+                output: explanation.clone(),
+                success: false,
+                error_reason: Some(explanation),
+                duration: Duration::ZERO,
+                receipt: None,
+                output_data: None,
+            };
+            if let Some(tx) = ctx.event_tx {
+                emit_tool_call_pair(tx, call, &outcome).await;
+            }
+            ordered_results[idx] = Some((tool_name.clone(), call.tool_call_id.clone(), outcome));
+            continue;
+        }
 
         let requires_prompt = ctx
             .approval
@@ -419,6 +466,8 @@ mod tests {
         }];
         let mut seen = HashSet::new();
         let mut prompt_seen = HashSet::new();
+        let mut repetition_inspector =
+            crate::agent::turn::repetition::RepetitionInspector::default();
         let mut prepared: PreparedToolCalls = prepare_tool_calls(
             &ctx,
             &tools_registry,
@@ -426,6 +475,7 @@ mod tests {
             &tool_calls,
             &mut seen,
             &mut prompt_seen,
+            &mut repetition_inspector,
             0,
             false,
         )
