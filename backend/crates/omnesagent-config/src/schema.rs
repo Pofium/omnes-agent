@@ -1670,7 +1670,27 @@ mod tests {
 
     #[test]
     async fn filesystem_validate_rejects_broad_root_by_default() {
-        for root in ["/etc", "/proc", "/sys", "/dev", "/tmp"] {
+        for root in [
+            "/etc",
+            "/proc",
+            "/sys",
+            "/dev",
+            "/tmp",
+            "/Users",
+            "/System",
+            "/Library",
+            "/Applications",
+            "/private/etc",
+            "C:\\",
+            "D:/",
+            "C:",
+            "C:\\Windows",
+            "C:\\Program Files",
+            "C:\\Program Files (x86)",
+            "C:\\ProgramData",
+            "C:\\Users",
+            "C:\\Users\\alice",
+        ] {
             let cfg = FilesystemConfig {
                 enabled: true,
                 paths: vec![root.into()],
@@ -1682,6 +1702,16 @@ mod tests {
                 "root {root} must be rejected by default"
             );
         }
+    }
+
+    #[test]
+    async fn filesystem_validate_accepts_scoped_windows_subdir() {
+        let cfg = FilesystemConfig {
+            enabled: true,
+            paths: vec!["C:\\Users\\alice\\Documents\\inbox".into()],
+            ..FilesystemConfig::default()
+        };
+        assert!(cfg.validate().is_ok());
     }
 
     #[test]
