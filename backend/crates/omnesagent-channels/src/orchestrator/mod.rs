@@ -2524,9 +2524,44 @@ fn append_sender_turn(ctx: &ChannelRuntimeContext, sender_key: &str, turn: ChatM
         .unwrap_or_else(|e| e.into_inner());
     let turns = histories.get_or_insert_mut(sender_key.to_string(), Vec::new);
     turns.push(turn);
+    prune_old_tool_context(turns, ctx.agent_cfg.resolved.keep_tool_context_turns);
     while turns.len() > max_history {
         turns.remove(0);
     }
+}
+
+/// Prune intermediate tool-call and tool-result messages from turns older than
+/// the most recent `keep_tool_turns` user turns (#11297).
+fn prune_old_tool_context(turns: &mut Vec<ChatMessage>, keep_tool_turns: usize) {
+    let user_positions: Vec<usize> = turns
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| (m.role == "user").then_some(i))
+        .collect();
+    let cutoff = if keep_tool_turns == 0 {
+        turns.len()
+    } else if user_positions.len() > keep_tool_turns {
+        user_positions[user_positions.len() - keep_tool_turns]
+    } else {
+        return;
+    };
+
+    let mut idx = 0;
+    turns.retain(|m| {
+        let keep = if idx >= cutoff {
+            true
+        } else {
+            let is_tool_msg = m.role == "tool"
+                || (m.role == "assistant"
+                    && serde_json::from_str::<serde_json::Value>(&m.content)
+                        .ok()
+                        .and_then(|v| v.get("tool_calls").cloned())
+                        .is_some());
+            !is_tool_msg
+        };
+        idx += 1;
+        keep
+    });
 }
 
 /// Extract tool-call (assistant with tool_call content) and tool-result

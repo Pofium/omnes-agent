@@ -273,6 +273,25 @@ pub(crate) async fn prepare_tool_calls(
             }
         }
 
+        // Do not prompt the operator to approve a tool that is unregistered or
+        // excluded from this turn's registry and therefore cannot execute (#12254).
+        if requires_prompt && !tools_registry.iter().any(|t| t.name() == tool_name) {
+            let reason = format!("Unknown or unavailable tool: {tool_name}");
+            let outcome = ToolExecutionOutcome {
+                output: reason.clone(),
+                success: false,
+                error_reason: Some(reason),
+                duration: Duration::ZERO,
+                receipt: None,
+                output_data: None,
+            };
+            if let Some(tx) = ctx.event_tx {
+                emit_tool_call_pair(tx, call, &outcome).await;
+            }
+            ordered_results[idx] = Some((tool_name.clone(), call.tool_call_id.clone(), outcome));
+            continue;
+        }
+
         // ── Approval hook ────────────────────────────────
         let approved = match gate_tool_approval(ctx, &tool_name, &tool_args, iteration).await {
             ApprovalGateOutcome::Proceed { approved } => approved,
