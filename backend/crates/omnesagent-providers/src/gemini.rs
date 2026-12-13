@@ -354,6 +354,23 @@ fn refresh_gemini_cli_token(
     client_id: Option<&str>,
     client_secret: Option<&str>,
 ) -> anyhow::Result<RefreshedToken> {
+    let refresh_token = refresh_token.to_string();
+    let client_id = client_id.map(ToString::to_string);
+    let client_secret = client_secret.map(ToString::to_string);
+    crate::run_blocking_http(move || {
+        refresh_gemini_cli_token_blocking(
+            &refresh_token,
+            client_id.as_deref(),
+            client_secret.as_deref(),
+        )
+    })
+}
+
+fn refresh_gemini_cli_token_blocking(
+    refresh_token: &str,
+    client_id: Option<&str>,
+    client_secret: Option<&str>,
+) -> anyhow::Result<RefreshedToken> {
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .connect_timeout(std::time::Duration::from_secs(5))

@@ -1030,7 +1030,7 @@ impl OpenAiCompatibleModelProvider {
             let builder = self.add_tls_cert_to_builder(builder);
             let builder = omnesagent_config::schema::apply_runtime_proxy_to_builder(
                 builder,
-                "provider.compatible",
+                "model_provider.compatible",
             );
             return builder.build().unwrap_or_else(|error| {
                 ::omnesagent_log::record!(
@@ -1046,12 +1046,22 @@ impl OpenAiCompatibleModelProvider {
             });
         }
 
+        if self.opencode_session_value().is_none() {
+            return omnesagent_config::schema::build_runtime_proxy_client_with_read_timeout(
+                "model_provider.compatible",
+                super::stream_idle_timeout(self.timeout_secs).duration().as_secs(),
+                10,
+            );
+        }
+
         let builder = Client::builder()
             .connect_timeout(std::time::Duration::from_secs(10))
             .read_timeout(super::stream_idle_timeout(self.timeout_secs).duration());
         let builder = crate::opencode_session::restrict_redirects(builder, &endpoint);
-        let builder =
-            omnesagent_config::schema::apply_runtime_proxy_to_builder(builder, "provider.compatible");
+        let builder = omnesagent_config::schema::apply_runtime_proxy_to_builder(
+            builder,
+            "model_provider.compatible",
+        );
         builder.build().unwrap_or_else(|error| {
             ::omnesagent_log::record!(
                 WARN,

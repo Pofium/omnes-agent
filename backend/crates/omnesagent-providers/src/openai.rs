@@ -1200,6 +1200,13 @@ impl OpenAiResponsesModelProvider {
 
     fn http_client(&self) -> Client {
         let default_headers = self.build_default_headers();
+        if default_headers.is_empty() && self.opencode_session_value().is_none() {
+            return omnesagent_config::schema::build_runtime_proxy_client_with_timeouts(
+                "model_provider.openai",
+                self.timeout_secs,
+                10,
+            );
+        }
         let mut builder = Client::builder()
             .timeout(std::time::Duration::from_secs(self.timeout_secs))
             .connect_timeout(std::time::Duration::from_secs(10));
@@ -1216,6 +1223,16 @@ impl OpenAiResponsesModelProvider {
 
     fn streaming_client(&self) -> Client {
         let default_headers = self.build_default_headers();
+        let idle_secs = super::stream_idle_timeout(self.timeout_secs)
+            .duration()
+            .as_secs();
+        if default_headers.is_empty() && self.opencode_session_value().is_none() {
+            return omnesagent_config::schema::build_runtime_proxy_client_with_read_timeout(
+                "model_provider.openai",
+                idle_secs,
+                10,
+            );
+        }
         let mut builder = Client::builder()
             .connect_timeout(std::time::Duration::from_secs(10))
             .read_timeout(super::stream_idle_timeout(self.timeout_secs).duration());

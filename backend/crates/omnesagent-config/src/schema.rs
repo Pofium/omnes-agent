@@ -9748,10 +9748,7 @@ api_token = "tok"
                 .expect("system clock should be after unix epoch")
                 .as_nanos()
         );
-        let cache_key = format!(
-            "{}|timeout=none|connect_timeout=10|read_timeout=300",
-            service_key.trim().to_ascii_lowercase(),
-        );
+        let cache_key = runtime_proxy_read_timeout_cache_key(&service_key, 300, 10);
 
         clear_runtime_proxy_client_cache();
         assert!(!runtime_proxy_cache_contains(&cache_key));

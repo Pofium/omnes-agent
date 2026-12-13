@@ -2168,14 +2168,13 @@ impl AnthropicModelProvider {
     /// and buffered error bodies are bounded separately, while successful SSE
     /// bodies use the shared byte-idle timeout.
     fn streaming_http_client(&self) -> Result<Client, reqwest::Error> {
-        let builder = Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .read_timeout(STREAM_IDLE_TIMEOUT);
-        let builder = omnesagent_config::schema::apply_runtime_proxy_to_builder(
-            builder,
-            "model_provider.anthropic",
-        );
-        builder.build()
+        Ok(
+            omnesagent_config::schema::build_runtime_proxy_client_with_read_timeout(
+                "model_provider.anthropic",
+                STREAM_IDLE_TIMEOUT.as_secs(),
+                10,
+            ),
+        )
     }
 
     /// Build a streaming request body from a `NativeChatRequest`.

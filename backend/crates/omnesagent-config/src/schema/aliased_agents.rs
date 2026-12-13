@@ -1798,14 +1798,36 @@ pub(crate) fn clear_runtime_proxy_client_cache() {
     }
 }
 
+fn current_tokio_runtime_key() -> String {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .map(|handle| format!("{:?}", handle.id()))
+        .unwrap_or_else(|| "no-rt".to_string())
+}
+
+pub(crate) fn runtime_proxy_read_timeout_cache_key(
+    service_key: &str,
+    read_timeout_secs: u64,
+    connect_timeout_secs: u64,
+) -> String {
+    format!(
+        "{}|rt={}|timeout=none|connect_timeout={}|read_timeout={}",
+        service_key.trim().to_ascii_lowercase(),
+        current_tokio_runtime_key(),
+        connect_timeout_secs,
+        read_timeout_secs,
+    )
+}
+
 pub(crate) fn runtime_proxy_cache_key(
     service_key: &str,
     timeout_secs: Option<u64>,
     connect_timeout_secs: Option<u64>,
 ) -> String {
     format!(
-        "{}|timeout={}|connect_timeout={}",
+        "{}|rt={}|timeout={}|connect_timeout={}",
         service_key.trim().to_ascii_lowercase(),
+        current_tokio_runtime_key(),
         timeout_secs
             .map(|value| value.to_string())
             .unwrap_or_else(|| "none".to_string()),
@@ -1952,12 +1974,8 @@ pub fn build_runtime_proxy_client_with_read_timeout(
     read_timeout_secs: u64,
     connect_timeout_secs: u64,
 ) -> reqwest::Client {
-    let cache_key = format!(
-        "{}|timeout=none|connect_timeout={}|read_timeout={}",
-        service_key.trim().to_ascii_lowercase(),
-        connect_timeout_secs,
-        read_timeout_secs,
-    );
+    let cache_key =
+        runtime_proxy_read_timeout_cache_key(service_key, read_timeout_secs, connect_timeout_secs);
     if let Some(client) = runtime_proxy_cached_client(&cache_key) {
         return client;
     }
