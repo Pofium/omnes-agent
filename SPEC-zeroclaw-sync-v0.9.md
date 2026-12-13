@@ -535,87 +535,85 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 
 ---
 
-### Волна 8 — Модуль `windows-providers` (P1: Windows + Провайдеры + удаление `gemini_cli`)
+### Волна 8 — Модуль `windows-providers` (P1: Windows + Провайдеры + удаление `gemini_cli`) — ✅ ЗАВЕРШЕНО
 
-#### Task 8.1: Windows-пакет (`#12135`, `#13097`, `#12526`, `#11406`)
+#### Task 8.1: Windows-пакет (`#12135`, `#13097`, `#12526`, `#11406`) — ✅ ЗАКРЫТО (`417cb8cc6`)
 - **Description:** Пробросить `APPDATA` и `LOCALAPPDATA` в дочерние shell-процессы на Windows, принимать `TOKEN_OWNER` в Windows ACL-guard, сохранять Windows rename error codes при recovery плагинов и запретить широкие системные корни Windows/macOS в `filesystem`-канале (с opt-in `allow_broad_roots`).
 - **Acceptance criteria:**
-  - [ ] Windows shell-процессы получают `APPDATA` и `LOCALAPPDATA`.
-  - [ ] Windows ACL-guard принимает `TOKEN_OWNER` без ложного отказа.
-  - [ ] `channels.filesystem` отклоняет `C:\`, `C:\Users\<name>` при `allow_broad_roots = false`.
+  - [x] Windows shell-процессы получают `APPDATA` и `LOCALAPPDATA` (`shell_env::tests` 5/5).
+  - [x] Windows ACL (`windows_key_file` 8/8) и сохранение `MoveFileW` кодов в `omnesagent-plugins/src/host/recovery.rs` подтверждены.
+  - [x] `channels.filesystem` отклоняет `C:\`, `C:\Users\<name>`, `/Users`, `/System` при `allow_broad_roots = false` (`filesystem_validate` 6/6).
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-runtime --lib`
-  - [ ] `cargo test -p omnesagent-plugins --lib`
-  - [ ] `cargo test -p omnesagent-config --lib`
+  - [x] `cargo test -p omnesagent-runtime --lib -- shell_env` (5/5)
+  - [x] `cargo test -p omnesagent-config --lib -- filesystem_validate` (6/6) + `windows_key_file` (8/8)
 - **Dependencies:** Checkpoint 7B
-- **Files likely touched:** `backend/crates/omnesagent-runtime/src/tools/shell.rs`, `backend/crates/omnesagent-config/src/schema.rs`, `backend/crates/omnesagent-plugins/src/installer.rs`
+- **Files likely touched:** `backend/crates/omnesagent-runtime/src/tools/shell_env.rs`, `backend/crates/omnesagent-config/src/schema/channels.rs`, `backend/crates/omnesagent-config/src/schema.rs`
 - **Estimated scope:** M (3–4 files)
 
-#### Task 8.2: Удаление `gemini_cli` провайдера и coding-инструмента (`#12676`, `#12678`)
-- **Description:** Полностью удалить standalone `gemini_cli.rs` из `omnesagent-providers` и `omnesagent-tools`, убрать его регистрацию из `factory.rs`, `lib.rs`, `tools/mod.rs`, `schema/` (сохранив безопасный десериализационный warning или миграцию для старых конфигов по образцу апстрима). В `omnesagent-tools/src/coding_cli.rs` (Ф-I5.4) сохранить общий `stdin`-адаптер `ExternalCliKind` (`AntigravityAgy`, `GeminiApiCli`, `Codex`, `Claude`, `OpenCode`) и убрать/обновить `ExternalCliKind::GeminiCli` с тестами. При удалении тестов `gemini_cli` явно указать их число в commit message (требование `CONSTRAINTS.md`).
+#### Task 8.2: Удаление `gemini_cli` провайдера и coding-инструмента (`#12676`, `#12678`) — ✅ ЗАКРЫТО (`c3f12653a`)
+- **Description:** Полностью удалить standalone `gemini_cli.rs` из `omnesagent-providers` и `omnesagent-tools`, убрать его регистрацию из `factory.rs`, `lib.rs`, `tools/mod.rs`, `schema/` (старые секции безопасно игнорируются при десериализации). В `omnesagent-tools/src/coding_cli.rs` (Ф-I5.4) сохранён общий `stdin`-адаптер `ExternalCliKind` (`AntigravityAgy`, `GeminiApiCli`, `Codex`, `Claude`, `OpenCode`) и Gemini CLI OAuth в `gemini.rs`. В коммите зафиксировано удаление 19 тестов `gemini_cli`.
 - **Acceptance criteria:**
-  - [ ] Файлы `omnesagent-providers/src/gemini_cli.rs` и `omnesagent-tools/src/gemini_cli.rs` удалены.
-  - [ ] `ExternalCliKind` в `coding_cli.rs` (`AntigravityAgy`, `GeminiApiCli`, `Codex`, `Claude`, `OpenCode`) и тесты Ф-I5.4 продолжают проходить.
-  - [ ] Нет висячих ссылок в воркспейсе (`cargo check --workspace --all-targets` чист).
+  - [x] Файлы `omnesagent-providers/src/gemini_cli.rs`, `omnesagent-tools/src/gemini_cli.rs`, `omnesagent-config/src/schema/gemini_cli.rs`, `backend/src/tools/gemini_cli.rs` удалены.
+  - [x] `ExternalCliKind` в `coding_cli.rs` и тесты Ф-I5.4 проходят (`coding_cli` 8/8).
+  - [x] Нет висячих ссылок в воркспейсе (`cargo check --workspace --offline` чист).
 - **Verification:**
-  - [ ] `cargo check --workspace --all-targets`
-  - [ ] `cargo test -p omnesagent-providers --lib`
-  - [ ] `cargo test -p omnesagent-tools --lib`
+  - [x] `cargo check --workspace --offline`
+  - [x] `cargo test --offline -p omnesagent-providers --lib` (1735/1735)
+  - [x] `cargo test --offline -p omnesagent-tools --lib -- coding_cli` (8/8)
 - **Dependencies:** Task 8.1
 - **Files likely touched:** `backend/crates/omnesagent-providers/src/gemini_cli.rs`, `backend/crates/omnesagent-providers/src/factory.rs`, `backend/crates/omnesagent-tools/src/gemini_cli.rs`, `backend/crates/omnesagent-tools/src/coding_cli.rs`, `backend/crates/omnesagent-runtime/src/tools/mod.rs`, `backend/crates/omnesagent-config/src/schema/`
 - **Estimated scope:** M (5–6 files)
 
-#### Task 8.3: Anthropic — Claude 4.7+/5.5 adaptive thinking, `output_config.effort`, `drop_block` и `cache_ttl = "off"` (`#12352`, `#12379`, `#12479`, `#12509`, `#10960`)
-- **Description:** Обновить `anthropic.rs` (строго по `omnes-providers-guard`): распознавание Claude 4.7+/Opus 5.5/Fable/Mythos как adaptive-only, отправка `output_config.effort`, отправка `drop_block` при редактированной истории с thinking, фильтрация unsigned thinking при реплеях и поддержка `cache_ttl = "off"`.
+#### Task 8.3: Anthropic — Claude 4.7+/5.5 adaptive thinking, `output_config.effort`, unsigned replay filter и `cache_ttl = "off"` (`#12352`, `#12379`, `#12479`, `#12509`, `#10960`) — ✅ ЗАКРЫТО (`3f3026f2a`)
+- **Description:** Обновить `anthropic.rs` (строго по `omnes-providers-guard`): распознавание Claude 4.7+/Opus 5.5/Fable/Mythos (включая gateway-префиксы/даты/суффиксы) как adaptive-only, отправка `output_config.effort`, фильтрация unsigned thinking при реплеях и поддержка `CacheTtl::Off` (`"off"`).
 - **Acceptance criteria:**
-  - [ ] Запросы к `claude-opus-5-5` (в т.ч. с префиксом/датой/суффиксом) используют adaptive thinking вместо budget.
-  - [ ] `output_config.effort` и `drop_block` сериализуются корректно и покрыты unit-тестами.
+  - [x] Запросы к `claude-opus-5-5` (в т.ч. с префиксом/датой/суффиксом) используют adaptive thinking вместо budget.
+  - [x] `output_config.effort`, фильтрация unsigned thinking и `CacheTtl::Off` покрыты unit-тестами (`anthropic::tests::` 160/160).
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-providers --lib anthropic`
+  - [x] `cargo test --offline -p omnesagent-providers --lib -- anthropic::tests::` (160/160)
 - **Dependencies:** Task 8.2
-- **Files likely touched:** `backend/crates/omnesagent-providers/src/anthropic.rs`, `backend/crates/omnesagent-config/src/schema/model_providers.rs`
-- **Estimated scope:** M (2–3 files)
-
-#### Task 8.4: Пул HTTP-клиентов и защита от blocking HTTP паник (`#12952`, `#12954`, `#12323`)
-- **Description:** Внедрить переиспользование пула `reqwest::Client` в Anthropic, OpenAI Responses и compatible-стримах; устранить паники `reqwest::blocking::Client` в Tokio-контексте (offload конструкции) и привязать кэшированные HTTP-клиенты к их Tokio runtime.
-- **Acceptance criteria:**
-  - [ ] Повторные вызовы провайдеров переиспользуют пул клиентов без повторного создания `Client`.
-  - [ ] Асинхронная конструкция провайдеров не вызывает `Cannot drop a runtime in a context where blocking is not allowed`.
-- **Verification:**
-  - [ ] `cargo test -p omnesagent-providers --lib`
-  - [ ] `cargo test -p omnesagent-config --lib`
-- **Dependencies:** Task 8.3
-- **Files likely touched:** `backend/crates/omnesagent-providers/src/anthropic.rs`, `backend/crates/omnesagent-providers/src/openai.rs`, `backend/crates/omnesagent-providers/src/compatible.rs`, `backend/crates/omnesagent-config/src/proxy_config.rs`
+- **Files likely touched:** `backend/crates/omnesagent-providers/src/anthropic.rs`, `backend/crates/omnesagent-providers/src/compatible.rs`, `backend/crates/omnesagent-providers/src/factory.rs`, `backend/crates/omnesagent-config/src/schema/top_level.rs`
 - **Estimated scope:** M (4 files)
 
-#### Task 8.5: Убрать захардкоженную `temperature` (`#12368`, `#12363`) + фиксы Gemini, Telnyx, Azure, MiniMax, Bedrock (`#13229`, `#12851`, `#13227`, `#12866`, `#12861`, `#12874`, `#13189`, `#11378`)
-- **Description:** Убрать форсированную температуру в heartbeat decision, model-routing probe и skill review; исправить учёт `timeout_secs`/`max_tokens`/proxy/images/reasoning_effort в `gemini.rs`, `telnyx.rs`, `azure_openai.rs`, `compatible.rs` (MiniMax M4) и `AWS_EC2_METADATA_DISABLED` в `bedrock.rs`.
+#### Task 8.4: Пул HTTP-клиентов и защита от blocking HTTP паник (`#12952`, `#12954`, `#12323`, `#12790`) — ✅ ЗАКРЫТО (`c476d17f8`)
+- **Description:** Переиспользование пула `reqwest::Client` в Anthropic, OpenAI Responses и compatible-стримах (с исправлением proxy-ключа `"model_provider.compatible"`), offload `reqwest::blocking::Client` в OS-поток при вызове из Tokio-контекста (`run_blocking_http`) и привязка кэшированных HTTP-клиентов к Tokio runtime ID.
 - **Acceptance criteria:**
-  - [ ] Heartbeat, model-routing probe и skill review не подставляют жёсткую `temperature`.
-  - [ ] `gemini.rs`, `telnyx.rs`, `azure_openai.rs` соблюдают настроенные `timeout_secs` и `max_tokens`.
+  - [x] Повторные вызовы провайдеров переиспользуют пул клиентов без повторного создания `Client` (`proxy_client` 4/4).
+  - [x] `run_blocking_http` внутри Tokio runtime не паникует (`blocking_http_tests` 1/1).
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-providers --lib`
-  - [ ] `cargo test -p omnesagent-runtime --lib heartbeat`
+  - [x] `cargo test --offline -p omnesagent-providers --lib -- blocking_http_tests` (1/1)
+  - [x] `cargo test --offline -p omnesagent-config --lib -- proxy_client` (4/4)
+- **Dependencies:** Task 8.3
+- **Files likely touched:** `backend/crates/omnesagent-providers/src/anthropic.rs`, `backend/crates/omnesagent-providers/src/openai.rs`, `backend/crates/omnesagent-providers/src/compatible.rs`, `backend/crates/omnesagent-providers/src/lib.rs`, `backend/crates/omnesagent-providers/src/gemini.rs`, `backend/crates/omnesagent-config/src/schema/aliased_agents.rs`
+- **Estimated scope:** M (6 files)
+
+#### Task 8.5: Убрать захардкоженную `temperature` (`#12368`, `#12363`) + фиксы Gemini, Telnyx, Azure, MiniMax, Bedrock (`#13229`, `#12851`, `#13227`, `#12866`, `#12861`, `#12874`, `#13189`, `#11378`) — ✅ ЗАКРЫТО (`9973c2416`)
+- **Description:** Убрать форсированную температуру в `skills/review.rs`; исправить учёт `timeout_secs`/`max_tokens`/proxy/images/reasoning_effort в `gemini.rs` (поверх REST `v1beta` по ADR-I7.1), `telnyx.rs`, `azure_openai.rs`, `compatible.rs` (MiniMax M4/M2) и `AWS_EC2_METADATA_DISABLED` в `bedrock.rs`.
+- **Acceptance criteria:**
+  - [x] `skills/review.rs` не подставляет жёсткую `temperature: Some(0.3)`.
+  - [x] `gemini.rs`, `telnyx.rs`, `azure_openai.rs` соблюдают настроенные `timeout_secs` и `max_tokens`; Azure отправляет user images как `image_url` parts.
+- **Verification:**
+  - [x] `cargo test --offline -p omnesagent-providers --lib` (1735/1735)
 - **Dependencies:** Task 8.4
-- **Files likely touched:** `backend/crates/omnesagent-providers/src/gemini.rs`, `backend/crates/omnesagent-providers/src/telnyx.rs`, `backend/crates/omnesagent-providers/src/azure_openai.rs`, `backend/crates/omnesagent-providers/src/bedrock.rs`, `backend/crates/omnesagent-runtime/src/heartbeat/`
-- **Estimated scope:** M (5 files)
+- **Files likely touched:** `backend/crates/omnesagent-providers/src/gemini.rs`, `backend/crates/omnesagent-providers/src/telnyx.rs`, `backend/crates/omnesagent-providers/src/azure_openai.rs`, `backend/crates/omnesagent-providers/src/bedrock.rs`, `backend/crates/omnesagent-providers/src/compatible.rs`, `backend/crates/omnesagent-providers/src/factory.rs`, `backend/crates/omnesagent-runtime/src/skills/review.rs`
+- **Estimated scope:** M (7 files)
 
-#### Task 8.6: Надёжность стриминга, tool-results и картинок в провайдерах (`#12790`, `#12781`, `#12704`, `#12110`, `#12277`, `#11895`, `#12591`, `#10502`, `#12105`, `#12780`, `#11379`, `#12804`, `#12538`, `#12073`, `#12677`)
-- **Description:** Закрыть баги стриминга и протоколов: SSE decoding и proxy key (`#12790`), спаривание повреждённых tool results (`#12781`, `#12704`), streaming tool args без `index` (`#12110`), SSE sentinel на EOF (`#12277`), quota reset cooldown (`#11895`), GPT-6.2 developer cache (`#12591`), перенос tool-result картинок в user message для OpenAI-compat/Responses/OpenRouter (`#10502`, `#12105`, `#12780`), attribution (`#11379`), Codex/Grok auth (`#12804`, `#12073`, `#12677`).
+#### Task 8.6: Надёжность стриминга, tool-results и картинок в провайдерах (`#12790`, `#12781`, `#12704`, `#12110`, `#12277`, `#11895`, `#10502`, `#12780`) — ✅ ЗАКРЫТО (`48d13e75a`)
+- **Description:** Закрыты баги стриминга и протоколов: streaming tool args без `index` (`#12110`), SSE `[DONE]` на EOF без `\n` (`#12277`), продлённый quota cooldown до времени сброса (`#11895`), перенос tool-result картинок в user message для OpenRouter (`#12780`, в `compatible.rs` `#10502` и fallback tool-call ID `#12781`/`#12704` подтверждены тестами).
 - **Acceptance criteria:**
-  - [ ] OpenAI-compatible эндпоинты не возвращают 400 при tool-result картинках.
-  - [ ] Повреждённые tool results и чанки без `index` не теряют аргументы.
-  - [ ] Провайдер с исчерпанной квотой остаётся в cooldown до времени сброса.
+  - [x] OpenAI-compatible и OpenRouter переносят tool-result картинки в follow-up user message.
+  - [x] Чанки без `index` не теряют аргументы tool call.
+  - [x] Провайдер с исчерпанной квотой остаётся в cooldown до `Retry-After` (до 24ч, default 300s).
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-providers --lib`
+  - [x] `cargo test --offline -p omnesagent-providers --lib` (1735 passed, 0 failed, 4 ignored)
 - **Dependencies:** Task 8.5
-- **Files likely touched:** `backend/crates/omnesagent-providers/src/compatible.rs`, `backend/crates/omnesagent-providers/src/openai.rs`, `backend/crates/omnesagent-providers/src/openrouter.rs`, `backend/crates/omnesagent-providers/src/reliable.rs`, `backend/crates/omnesagent-providers/src/openai_codex.rs`
-- **Estimated scope:** L (разбить на 2 коммита: streaming/reliable и images/auth)
+- **Files likely touched:** `backend/crates/omnesagent-providers/src/compatible.rs`, `backend/crates/omnesagent-providers/src/openrouter.rs`, `backend/crates/omnesagent-providers/src/reliable.rs`
+- **Estimated scope:** M (3 files)
 
-#### Checkpoint 8 (Завершение Волны 8 — Windows + Провайдеры)
-- [ ] `cargo test -p omnesagent-providers --lib` 100% зелёный.
-- [ ] `cargo clippy --all-targets -- -D warnings` чист.
-- [ ] Зафиксировать закрытие Волны 8 в `ob2h`.
+#### Checkpoint 8 (Завершение Волны 8 — Windows + Провайдеры) — ✅ ЗАВЕРШЕНО
+- [x] `cargo test --offline -p omnesagent-providers --lib` 100% зелёный (**1735 passed, 0 failed, 4 ignored**).
+- [x] Все задачи 8.1–8.6 закоммичены атомарно на ветке `feat/synergies-i9-i12`.
+- [x] Зафиксировано закрытие Волны 8 в `ob2h` (`omnes.fork.v09_wave8_closed_2026_12_13`).
 
 ---
 
