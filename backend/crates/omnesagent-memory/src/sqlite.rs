@@ -1370,11 +1370,24 @@ impl SqliteMemory {
             return Ok(entries);
         }
 
-        // Compute query embedding only when needed (skip for BM25-only mode)
-        let query_embedding = if self.search_mode == SearchMode::Bm25 {
-            None
+        // Compute query embedding only when needed (skip for BM25-only mode).
+        // Fall back to keyword/FTS5 search if the embedding provider errors (#12775).
+        let (query_embedding, embedding_failed) = if self.search_mode == SearchMode::Bm25 {
+            (None, false)
         } else {
-            self.get_or_compute_embedding(query).await?
+            match self.get_or_compute_embedding(query).await {
+                Ok(emb) => (emb, false),
+                Err(error) => {
+                    ::omnesagent_log::record!(
+                        WARN,
+                        ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Note)
+                            .with_outcome(::omnesagent_log::EventOutcome::Unknown)
+                            .with_attrs(::serde_json::json!({"error": format!("{error}")})),
+                        "SQLite query embedding failed; falling back to keyword search"
+                    );
+                    (None, true)
+                }
+            }
         };
 
         let conn = self.conn.clone();
@@ -1403,8 +1416,8 @@ impl SqliteMemory {
             // explicit `search_mode = "bm25"`) keeps its strict session filter.
             let vector_live = query_embedding.is_some();
 
-            // FTS5 BM25 keyword search (skip for embedding-only mode)
-            let keyword_results = if search_mode == SearchMode::Embedding {
+            // FTS5 BM25 keyword search (skip for embedding-only mode unless embedding failed)
+            let keyword_results = if search_mode == SearchMode::Embedding && !embedding_failed {
                 Vec::new()
             } else if let Some(agent_filter) = agent_filter {
                 if vector_live {
