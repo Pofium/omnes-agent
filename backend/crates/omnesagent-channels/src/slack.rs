@@ -3933,10 +3933,22 @@ impl SlackChannel {
             return true;
         }
 
-        if let Some(msg) = Self::parse_block_action_as_command(envelope, bot_user_id, &self.alias)
-            && tx.send(msg).await.is_err()
-        {
-            return false;
+        if let Some(msg) = Self::parse_block_action_as_command(envelope, bot_user_id, &self.alias) {
+            // `#12795`: enforce the sender allowlist on `block_actions`
+            // interactive commands before forwarding them to the runtime.
+            if !self.is_user_allowed(&msg.sender) {
+                ::omnesagent_log::record!(
+                    WARN,
+                    ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Reject)
+                        .with_outcome(::omnesagent_log::EventOutcome::Failure)
+                        .with_attrs(::serde_json::json!({"sender": &msg.sender})),
+                    "slack block_actions: ignoring interactive command from unauthorized user"
+                );
+                return true;
+            }
+            if tx.send(msg).await.is_err() {
+                return false;
+            }
         }
 
         true
