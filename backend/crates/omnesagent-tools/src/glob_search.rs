@@ -6,6 +6,20 @@ use omnesagent_config::policy::SecurityPolicy;
 
 const MAX_RESULTS: usize = 1000;
 
+/// Returns true when a glob pattern targets an absolute path, home-relative
+/// (`~`), or Windows drive-letter path (`C:\...`, `C:/...`).
+fn is_non_relative_glob_pattern(pattern: &str) -> bool {
+    let bytes = pattern.as_bytes();
+    let has_windows_drive =
+        bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    pattern.starts_with('/')
+        || pattern.starts_with('\\')
+        || pattern == "~"
+        || pattern.starts_with("~/")
+        || pattern.starts_with("~\\")
+        || has_windows_drive
+}
+
 /// Search for files by glob pattern within the workspace.
 pub struct GlobSearchTool {
     security: Arc<SecurityPolicy>,
@@ -61,10 +75,9 @@ impl Tool for GlobSearchTool {
         // RateLimitedTool + PathGuardedTool wrappers at registration time
         // (see omnesagent-runtime::tools::mod).
 
-        // Security: reject absolute paths unless under an explicit allowed root.
-        if (pattern.starts_with('/') || pattern.starts_with('\\'))
-            && !self.security.is_under_allowed_root(pattern)
-        {
+        // Security: reject absolute, home-relative (`~`), and Windows
+        // drive-letter paths unless under an explicit allowed root (#13120).
+        if is_non_relative_glob_pattern(pattern) && !self.security.is_under_allowed_root(pattern) {
             return Ok(ToolResult {
                 success: false,
                 output: ToolOutput::default(),
@@ -441,5 +454,27 @@ mod tests {
             "write-only root must not surface through glob_search even via a workspace symlink; got: {}",
             result.output
         );
+    }
+
+    #[tokio::test]
+    async fn glob_search_rejects_tilde_and_drive_letter_outside_allowed_roots() {
+        let dir = TempDir::new().unwrap();
+        let tool = GlobSearchTool::new(test_security(dir.path().to_path_buf()));
+
+        for pattern in ["~/.ssh/*", "~\\Desktop\\*", "~", "C:\\Windows\\*", "D:/secrets/**"] {
+            let result = tool.execute(json!({"pattern": pattern})).await.unwrap();
+            assert!(
+                !result.success,
+                "expected pattern '{pattern}' to be rejected outside allowed roots"
+            );
+            assert!(
+                result
+                    .error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("Absolute paths are not allowed")),
+                "unexpected error for '{pattern}': {:?}",
+                result.error
+            );
+        }
     }
 }
