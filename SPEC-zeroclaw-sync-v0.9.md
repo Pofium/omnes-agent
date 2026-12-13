@@ -1,8 +1,8 @@
 # Spec: Синхронизация бэкенда OmnesAgent с апстримом ZeroClaw (`v0.8.7 → v0.9.0 → master`) — V1
 
-- **Статус:** `approved` (все 4 вопроса закрыты; V1 Волны 7–10 и удаление `gemini_cli` утверждены; OIDC/multi-user — `N/A` навсегда; **к выполнению не приступать**, пока другой агент работает в `main`)
-- **Дата:** 2026-12-12
-- **Базовая точка форка:** `v0.8.5+34` (`c18478e6f`) + точечные порты v0.8.6/v0.8.7 ([PLAN_FORK_SYNC_2026-10-24.md](PLAN_FORK_SYNC_2026-10-24.md)) + полный синк `omnesagent-plugins` к `v0.8.7`
+- **Статус:** `ready-for-execution` (все 4 вопроса закрыты; рабочее дерево `main` чистое после коммита Ф-I1..Ф-I8 `518643475`; учтены точки сопряжения с [PLAN_OMNES_IMPROVEMENTS_SYNERGIES_2026-12-12.md](PLAN_OMNES_IMPROVEMENTS_SYNERGIES_2026-12-12.md) и [CONSTRAINTS.md](CONSTRAINTS.md))
+- **Дата:** 2026-12-12 (актуализировано 2026-12-13 после закрытия Ф-I1..Ф-I8)
+- **Базовая точка форка:** `v0.8.5+34` (`c18478e6f`) + точечные порты v0.8.6/v0.8.7 ([PLAN_FORK_SYNC_2026-10-24.md](PLAN_FORK_SYNC_2026-10-24.md)) + полный синк `omnesagent-plugins` к `v0.8.7` + синергии Ф-I1..Ф-I8 (`518643475`)
 - **Целевой срез апстрима:** `https://github.com/zeroclaw-labs/zeroclaw` (`master` @ `df024384`, 2026-12-12; дельта 653 коммита: 120 в `v0.8.7..v0.9.0` + 533 в `v0.9.0..master`)
 - **Связанные записи в `ob2h`:**
   - `omnes.fork.v09_audit_2026_12_12`
@@ -32,8 +32,8 @@
 1. **Режим аутентификации (постоянное архитектурное решение):** OmnesAgent — **персональный / single-operator** ассистент (pairing + admin token). Вся ветка ZeroClaw v0.9.0 **Multi-user OIDC + Principals + Config Schema v4 + ZeroRelay Dashboard** — **`N/A` навсегда** (не предлагать и не планировать); забираются только точечные single-operator security-инварианты.
 2. **Память:** встроенный Qdrant удалён в пользу `ob2h`, поэтому Qdrant-фиксы апстрима (`#12026`, `#11143`) считаются `N/A`, а фиксы `SQLite`, `PostgreSQL`, `Markdown` и `AgentScopedMemory` — в скоупе.
 3. **Фронтенд:** `apps/zerocode` (TUI), React `web/` и Tauri desktop апстрима — `N/A`. Протокольные улучшения gateway (`/ws/chat`, `approval_request`, заголовки чатов) адаптируются под наш Flutter-клиент (`frontend/shared`, `frontend/desktop`, `frontend/web`) с соблюдением нормативных правил UI (без emoji, только SVG `UiIcon`).
-4. **Чистая ветка и координация с другим агентом:** в `main` сейчас работает другой агент (незакоммиченные правки). **Не трогать, не сбрасывать и не делать `git stash` в текущем рабочем дереве.** Выполнение задач этой спеки начинать только после завершения работы другого агента (или в отдельном `git worktree` от чистого коммита по явной команде пользователя). Правило коммитов: «один PR апстрима (или один атомарный security-кластер) = один conventional commit с номером `#PR`».
-5. **Контракт провайдеров:** все изменения в `omnesagent-providers` выполняются строго по скиллу `.agents/skills/omnes-providers-guard/SKILL.md`.
+4. **Чистая ветка и координация с `PLAN_OMNES_IMPROVEMENTS_SYNERGIES`:** другой агент завершил и закоммитил **Ф-I1..Ф-I8** (`5d6a43205`..`518643475`), рабочее дерево `main` чистое — можно создавать ветку `feat/fork-sync-v0.9`. Оставшиеся фазы синергий (**Ф-I9..Ф-I12**, блок Goose S8) **не начаты**; критический порядок: **Волны 7–9 этой спеки выполняются ДО Ф-I11 (`turn/mod.rs` → `StateMachine`)**, чтобы избежать тяжёлых конфликтов в `turn/mod.rs`, а Task 9.1 (`#11507` — лимит повторных падений тулов) согласуется с будущим `RepetitionInspector` (Ф-I9.3). Правило коммитов: «один PR апстрима (или один атомарный security-кластер) = один conventional commit с номером `#PR`».
+5. **Контракт провайдеров и Floor-guard:** все изменения в `omnesagent-providers` выполняются строго по скиллу `.agents/skills/omnes-providers-guard/SKILL.md` с соблюдением **ADR-I7.1** (Gemini остаётся на REST `v1beta :generateContent`). Все задачи V1 обязаны соблюдать пороги из [CONSTRAINTS.md](CONSTRAINTS.md) (`clippy_warnings == 0`, `test_count >= 10226`, запрет новых `#[allow(...)]`/`todo!()`/`unimplemented!()`).
 
 ---
 
@@ -174,8 +174,9 @@ cargo check -p omnesagent-providers --tests
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 
-# Аудит зависимостей
+# Аудит зависимостей и Floor-guard (CONSTRAINTS.md)
 cargo audit
+node ..\tools\validate-skills.js
 
 # Целевые тесты по крейтам (после каждого портированного PR)
 cargo test -p omnesagent-config --lib
@@ -333,10 +334,21 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 - **Вариант C (Гибрид):** не тащить OIDC и `schema_version = 4`, но точечно забирать полезные single-operator security-инварианты (как уже закрыли `cwd` allowlist в Волне 6, а в Волне 7B забираем `cron`/`delegate` hardening).
 
 ### Статус решений по исходным вопросам
-- **Вопрос 1 (незакоммиченные правки в `main`):** **Решено** — оставить нетронутыми (работает другой агент).
+- **Вопрос 1 (незакоммиченные правки в `main`):** **Закрыто** — другой агент завершил и закоммитил Ф-I1..Ф-I8 (`518643475`), рабочее дерево `main` чистое.
 - **Вопрос 2 (Multi-user OIDC + Schema v4):** **Решено (`N/A` навсегда)** — OmnesAgent используется строго как персональный / single-operator ассистент; больше не предлагать переделку под multi-user/OIDC (сохранено в `ob2h`: `omnes.arch.single_operator_only`). Берём только точечные single-operator security-инварианты.
-- **Вопрос 3 (`gemini_cli` `#12676`, `#12678`):** **Решено** — удаляем вслед за апстримом (включено в задачу `T8.2`).
+- **Вопрос 3 (`gemini_cli` `#12676`, `#12678`):** **Решено** — удаляем standalone-провайдер и coding-tool вслед за апстримом (включено в задачу `T8.2` с учётом `ExternalCliKind` из Ф-I5.4).
 - **Вопрос 4 (объём V1):** **Решено** — V1 включает все 5 модулей (Волны 7–10).
+
+### Матрица сопряжения (`PORT-ADAPT`) с закоммиченными Ф-I1..Ф-I8 и планом Ф-I9..Ф-I12
+
+| Область пересечения | Что добавил другой агент (Ф-I1..Ф-I8) | Требование адаптации при выполнении `SPEC-zeroclaw-sync-v0.9` |
+| --- | --- | --- |
+| `backend/Cargo.toml`, `Cargo.lock` | Добавлен `rusqlite 0.37` в `omnesagent-compression` (Ф-I2) и крейт `omnesagent-skill-routing` (Ф-I6) | В `T7A.2` сохранять совместимость `rusqlite 0.37` (`RUSTSEC-2026-0459` в `audit.toml`) и не затирать новых членов workspace |
+| `omnesagent-config/src/policy.rs`, `approval/mod.rs` | `shell_wrapper_payload` (`bash\|sh\|zsh -c`, `pwsh -Command`, `cmd /c`), `command_risk_level_at_depth` (depth-cap 8), `protect_build_files` (`ApprovalManager::approval_requirement_for_args`, Ф-I4.4/I4.5) | В `T7B.6` строго **`PORT-ADAPT`**: объединить upstream POSIX/bash-анализ (`#11822`, `#12068`, `#13076`, `#11994`, `#12778`) с уже встроенным рекурсивным разбором обёрток и Build File Protection без потери тестов Ф-I4 |
+| `omnesagent-tools/src/coding_cli.rs` + `gemini_cli.rs` | `ExternalCliKind { GeminiCli, AntigravityAgy, GeminiApiCli, Codex, Claude, OpenCode }` с передачей промпта через `stdin` (ADR-I5, Ф-I5.4) | В `T8.2` удалить standalone `omnesagent-providers/src/gemini_cli.rs` и `omnesagent-tools/src/gemini_cli.rs` (`#12676`, `#12678`); в `coding_cli.rs` сохранить общий `stdin`-адаптер `ExternalCliKind` (`AntigravityAgy`, `GeminiApiCli`, `Codex`, `Claude`, `OpenCode`) и синхронно вычистить/обновить тесты `ExternalCliKind::GeminiCli` |
+| `omnesagent-providers/src/gemini.rs` | Принят **ADR-I7.1** (REST `v1beta :generateContent` сохраняется) + скилл `omnes-providers-guard` (`references/migration.md`, Ф-I7.1/I7.5) | В `T8.5` портировать `#13229` (`timeout_secs`) и `#12851` (`max_tokens`) поверх REST-пути, соблюдая `omnes-providers-guard` и обновляя `migration.md` при изменении wire-поведения |
+| `omnesagent-runtime/src/agent/turn/*`, `hooks/*`, `results_collect.rs` | CCR FTS5 + LostBet + Hybrid Backward FIFO + `S1CompressionGate` (Ф-I2/I3), `run_before_tool_selection` + `run_after_tool_output` + `GraphFirstGuardHook` + `ShadowCheckpointHook` + `/rewind` (Ф-I4/I8) | В `T9.1` строго **`PORT-ADAPT`**: не затереть вызовы хуков и сжатия в `turn/mod.rs`, `post_exec.rs`, `approval_gate.rs`, `results_collect.rs`. Выполнить `T9.1` **ДО старта Ф-I11 (`StateMachine`)**; согласовать `#11507` с будущим `RepetitionInspector` (Ф-I9.3) |
+| `CONSTRAINTS.md`, `tools/validate-skills.js` | Floor-guard (`clippy_warnings = 0`, `test_count = 10226`, `binary_size_mb = 20`) и Tier-2 валидатор скиллов (Ф-I1/I5.6) | Все чекпоинты 7A–10 проверяют соблюдение `CONSTRAINTS.md` (число тестов не падает ниже baseline `10226`, кроме явно обоснованного удаления `gemini_cli`-тестов в коммите `T8.2`) |
 
 ---
 
@@ -348,15 +360,15 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 ### Волна 7A — Модуль `rustsec-deps` (P0: зависимости и RUSTSEC)
 
 #### Task 7A.0: Подготовка ветки и обновление апстрим-клона
-- **Description:** Дождаться завершения работы другого агента в `main` (или создать изолированный `git worktree` по команде), обновить локальный клон апстрима `upstream` до `master@df024384`, зафиксировать baseline `cargo check --workspace` и `cargo audit`.
+- **Description:** От чистого `main` (после коммита Ф-I1..Ф-I8 `518643475`) создать ветку `feat/fork-sync-v0.9`, обновить локальный клон апстрима `upstream` до `master@df024384`, зафиксировать baseline `cargo check --workspace` и `cargo audit`.
 - **Acceptance criteria:**
   - [ ] Локальный клон `C:\Users\ipres\tmp\zeroclaw-audit\upstream` содержит тег `v0.9.0` и коммит `df024384`.
-  - [ ] Создана чистая ветка `feat/fork-sync-v0.9` без конфликта с работой другого агента.
+  - [ ] Создана чистая ветка `feat/fork-sync-v0.9` от актуального `main`.
   - [ ] Зафиксирован стартовый отчёт `cargo audit`.
 - **Verification:**
   - [ ] `git -C "C:\Users\ipres\tmp\zeroclaw-audit\upstream" rev-parse --short origin/master`
   - [ ] `cargo check --workspace`
-- **Dependencies:** Завершение работы другого агента в `main`
+- **Dependencies:** None (блокер `main` снят после `518643475`)
 - **Files likely touched:** — (только git-операции)
 - **Estimated scope:** XS
 
@@ -394,13 +406,13 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 
 ### Волна 7B — Модуль `security-hardening` (P0: живые уязвимости в коде)
 
-#### Task 7B.1: Закрыть bypass allowed-root в `glob_search` (`#13120`, `#13114`)
+#### Task 7B.1: Закрыть bypass allowed-root в `glob_search` (`#13120`, `#13114`) — ✅ ВЫПОЛНЕНО
 - **Description:** Распространить проверку `is_under_allowed_root` в `glob_search.rs` на `~`, `~/`, `~\` и Windows drive-letter паттерны (`C:\...`, `C:/...`), а также покрыть тестами проход через symlink в allowed root.
 - **Acceptance criteria:**
-  - [ ] Паттерны `~/.ssh/*`, `C:\Windows\*`, `D:/secrets/**` отклоняются, если не входят в `allowed_roots`.
-  - [ ] Валидные относительные паттерны и пути внутри `allowed_roots` продолжают работать.
+  - [x] Паттерны `~/.ssh/*`, `C:\Windows\*`, `D:/secrets/**` отклоняются, если не входят в `allowed_roots`.
+  - [x] Валидные относительные паттерны и пути внутри `allowed_roots` продолжают работать.
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-tools --lib glob_search`
+  - [x] `cargo test -p omnesagent-tools --lib glob_search` (14/14 зелёные)
 - **Dependencies:** Checkpoint 7A
 - **Files likely touched:** `backend/crates/omnesagent-tools/src/glob_search.rs`
 - **Estimated scope:** S (1 file)
@@ -541,17 +553,18 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 - **Estimated scope:** M (3–4 files)
 
 #### Task 8.2: Удаление `gemini_cli` провайдера и coding-инструмента (`#12676`, `#12678`)
-- **Description:** Полностью удалить `gemini_cli.rs` из `omnesagent-providers` и `omnesagent-tools`, убрать его регистрацию из `factory.rs`, `lib.rs`, `tools/mod.rs`, `schema/` (сохранив безопасный десериализационный warning или миграцию для старых конфигов по образцу апстрима) и обновить тесты.
+- **Description:** Полностью удалить standalone `gemini_cli.rs` из `omnesagent-providers` и `omnesagent-tools`, убрать его регистрацию из `factory.rs`, `lib.rs`, `tools/mod.rs`, `schema/` (сохранив безопасный десериализационный warning или миграцию для старых конфигов по образцу апстрима). В `omnesagent-tools/src/coding_cli.rs` (Ф-I5.4) сохранить общий `stdin`-адаптер `ExternalCliKind` (`AntigravityAgy`, `GeminiApiCli`, `Codex`, `Claude`, `OpenCode`) и убрать/обновить `ExternalCliKind::GeminiCli` с тестами. При удалении тестов `gemini_cli` явно указать их число в commit message (требование `CONSTRAINTS.md`).
 - **Acceptance criteria:**
   - [ ] Файлы `omnesagent-providers/src/gemini_cli.rs` и `omnesagent-tools/src/gemini_cli.rs` удалены.
+  - [ ] `ExternalCliKind` в `coding_cli.rs` (`AntigravityAgy`, `GeminiApiCli`, `Codex`, `Claude`, `OpenCode`) и тесты Ф-I5.4 продолжают проходить.
   - [ ] Нет висячих ссылок в воркспейсе (`cargo check --workspace --all-targets` чист).
 - **Verification:**
   - [ ] `cargo check --workspace --all-targets`
   - [ ] `cargo test -p omnesagent-providers --lib`
   - [ ] `cargo test -p omnesagent-tools --lib`
 - **Dependencies:** Task 8.1
-- **Files likely touched:** `backend/crates/omnesagent-providers/src/gemini_cli.rs`, `backend/crates/omnesagent-providers/src/factory.rs`, `backend/crates/omnesagent-tools/src/gemini_cli.rs`, `backend/crates/omnesagent-runtime/src/tools/mod.rs`, `backend/crates/omnesagent-config/src/schema/`
-- **Estimated scope:** M (5 files)
+- **Files likely touched:** `backend/crates/omnesagent-providers/src/gemini_cli.rs`, `backend/crates/omnesagent-providers/src/factory.rs`, `backend/crates/omnesagent-tools/src/gemini_cli.rs`, `backend/crates/omnesagent-tools/src/coding_cli.rs`, `backend/crates/omnesagent-runtime/src/tools/mod.rs`, `backend/crates/omnesagent-config/src/schema/`
+- **Estimated scope:** M (5–6 files)
 
 #### Task 8.3: Anthropic — Claude 4.7+/5.5 adaptive thinking, `output_config.effort`, `drop_block` и `cache_ttl = "off"` (`#12352`, `#12379`, `#12479`, `#12509`, `#10960`)
 - **Description:** Обновить `anthropic.rs` (строго по `omnes-providers-guard`): распознавание Claude 4.7+/Opus 5.5/Fable/Mythos как adaptive-only, отправка `output_config.effort`, отправка `drop_block` при редактированной истории с thinking, фильтрация unsigned thinking при реплеях и поддержка `cache_ttl = "off"`.
@@ -774,6 +787,7 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 #### Checkpoint 10 (Финальная приёмка V1)
 - [ ] `cargo fmt --all -- --check` и `cargo clippy --all-targets -- -D warnings` зелёные.
 - [ ] `cargo audit` чист (кроме документированного `RUSTSEC-2026-0459`).
+- [ ] Все пороги [CONSTRAINTS.md](CONSTRAINTS.md) соблюдены (`clippy_warnings == 0`, без новых `#[allow(...)]`/`todo!()`, `test_count` не просел без явного обоснования по удалённым `gemini_cli`-тестам).
 - [ ] Все крейтовые тесты backend + `flutter analyze` + `flutter test` зелёные; в UI нет emoji.
 - [ ] Обновить статус спеки и сохранить итог закрытия V1 в `ob2h`.
 
