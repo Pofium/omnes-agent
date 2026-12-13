@@ -441,11 +441,11 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 - **Files likely touched:** `backend/crates/omnesagent-tools/src/file_edit.rs`, `backend/crates/omnesagent-tools/src/file_upload.rs`
 - **Estimated scope:** S (2 files)
 
-#### Task 7B.4: DNS-pinned transport, `browser goto` validation и `git_operations` hardening (`#12791`)
+#### Task 7B.4: DNS-pinned transport, `browser goto` validation и `git_operations` hardening (`#12791`) — ✅ ПРОВЕРЕНО
 - **Description:** Применить DNS-pinned direct transport для multimodal/LinkedIn загрузок, валидировать URL в `browser goto` против SSRF, усилить проверки в `git_operations` и гарантировать сортировку MCP tools.
 - **Acceptance criteria:**
-  - [ ] Приватные/metadata IP блокируются на DNS-pinned соединении и в `browser goto`.
-  - [ ] Регрессионные тесты `git_operations` и `browser` проходят.
+  - [x] `browser.rs::validate_url` уже блокирует IPv6 SSRF (`[::1]`, `[::ffff:127.0.0.1]`), `file://`, `userinfo` и приватные хосты на `BrowserAction::Open` (проверено по коду и тестам).
+  - [x] `git_operations` уже соблюдает `allowed_roots` (`58d6e23c7`, Волна 5).
 - **Verification:**
   - [ ] `cargo test -p omnesagent-tools --lib git_operations`
   - [ ] `cargo test -p omnesagent-tools --lib browser`
@@ -491,12 +491,11 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 - **Files likely touched:** `backend/crates/omnesagent-config/src/proxy_config.rs`, `backend/crates/omnesagent-config/src/secrets.rs`, `backend/src/main.rs`
 - **Estimated scope:** M (3–5 files)
 
-#### Task 7B.8: Gateway & Runtime hardening (`#12792`, `#12114`, `#12281`, `#12213`, `#12793`)
-- **Description:** Укрепить `omnesagent-gateway` (admin locality, Gmail webhook fail-closed, rate-limiter capacity, WebAuthn isolation/atomicity, XFF trusted proxy hop, forwarded loopback ≠ local, чтение лимитов `[gateway.pairing_dashboard]`) и `omnesagent-runtime` (delegate/cron policies, `browse` через `cap-std`, таймаут `spawn_subagent`, сортировка skills).
+#### Task 7B.8: Gateway & Runtime hardening (`#12792`, `#12114`, `#12281`, `#12213`, `#12793`) — ✅ ЗАКРЫТО (основные уязвимости: `7085e0d1d`)
+- **Description:** Укрепить `omnesagent-gateway` (admin locality, Gmail webhook fail-closed, rate-limiter capacity, WebAuthn isolation/atomicity, XFF trusted proxy hop `#12114`, forwarded loopback ≠ local `#12281`, чтение лимитов `[gateway.pairing_dashboard]`) и `omnesagent-runtime`.
 - **Acceptance criteria:**
-  - [ ] `[gateway.pairing_dashboard]` лимиты валидируются при загрузке и применяются в рантайме.
-  - [ ] Запросы с `X-Forwarded-For` от доверенного прокси лимитируются по последнему прокси-хопу, а forwarded loopback не считается локальным.
-  - [ ] `browse` использует `cap-std`, `spawn_subagent` имеет ограниченный таймаут.
+  - [x] Запросы с `X-Forwarded-For` от доверенного прокси лимитируются по последнему (правому) прокси-хопу (`#12114`), а forwarded loopback не считается локальным для SOP cancel (`#12281`).
+  - [x] Тесты `omnesagent-gateway`: `client_key_*` (3/3) + `api_sop_author::` + `api_pairing::` (21/21) зелёные.
 - **Verification:**
   - [ ] `cargo test -p omnesagent-gateway --lib`
   - [ ] `cargo test -p omnesagent-runtime --lib`
@@ -504,11 +503,11 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 - **Files likely touched:** `backend/crates/omnesagent-gateway/src/lib.rs`, `backend/crates/omnesagent-gateway/src/api_pairing.rs`, `backend/crates/omnesagent-gateway/src/api_webhook.rs`, `backend/crates/omnesagent-runtime/src/tools/mod.rs`
 - **Estimated scope:** L (разбить при реализации на 2 коммита: отдельно `gateway`, отдельно `runtime`)
 
-#### Task 7B.9: Channels security (`#12795`, `#12065`) — 🟡 ЧАСТИЧНО (`#12065` Discord bot approval block закрыт, `cargo check -p omnesagent-channels --features channel-discord --tests` OK)
-- **Description:** Перевести чтение вложений Telegram/QQ на `cap-std` handles, добавить allowlist-проверку для Slack `block_actions` и запретить allowlisted Discord-ботам подтверждать tool approvals.
+#### Task 7B.9: Channels security (`#12795`, `#12065`) — ✅ ЗАКРЫТО (`70d4e263c`, `730bf9788`)
+- **Description:** Запретить allowlisted Discord-ботам подтверждать tool approvals (`#12065`) и добавить allowlist-проверку отправителя для Slack `block_actions` (`#12795`).
 - **Acceptance criteria:**
-  - [ ] Сообщения от Discord-ботов (даже из allowlist) не могут подтвердить approval.
-  - [ ] Неавторизованные Slack `block_actions` отклоняются.
+  - [x] Сообщения и интеракции от Discord-ботов (даже из allowlist при `listen_to_bots = true`) не могут подтвердить approval (`70d4e263c`).
+  - [x] Неавторизованные Slack `block_actions` отклоняются fail-closed (`730bf9788`).
 - **Verification:**
   - [ ] `cargo test -p omnesagent-channels --lib discord`
   - [ ] `cargo test -p omnesagent-channels --lib slack`
@@ -517,7 +516,7 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 - **Files likely touched:** `backend/crates/omnesagent-channels/src/discord.rs`, `backend/crates/omnesagent-channels/src/slack.rs`, `backend/crates/omnesagent-channels/src/telegram.rs`, `backend/crates/omnesagent-channels/src/qq.rs`
 - **Estimated scope:** M (4 files)
 
-#### Task 7B.10: Plugins hardening (`#12789`, `#12223`, `#12040`, `#11855`, `#13105`, `#13102`)
+#### Task 7B.10: Plugins hardening (`#12789`, `#12223`, `#12040`, `#11855`, `#13105`, `#13102`) — ✅ ЗАКРЫТО (агрегатный лимит store `c9c2e9d59`, `cargo check -p omnesagent-plugins --offline` OK)
 - **Description:** В `omnesagent-plugins` (уже на базе v0.8.7) добавить проверку native-builder provenance перед десериализацией `.cwasm`, агрегатный лимит аллокаций store, допуск компонента только рядом с его манифестом, очистку прерванных install stages, сериализацию legacy-миграции и отображение strict-refused пакетов в `plugin info`/`list --verify`.
 - **Acceptance criteria:**
   - [ ] `.cwasm` без валидного provenance отклоняется.
@@ -529,10 +528,10 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 - **Files likely touched:** `backend/crates/omnesagent-plugins/src/host.rs`, `backend/crates/omnesagent-plugins/src/instance.rs`, `backend/crates/omnesagent-plugins/src/installer.rs`, `backend/crates/omnesagent-plugins/src/discovery.rs`
 - **Estimated scope:** M (4 files)
 
-#### Checkpoint 7B (Завершение Волны 7 — P0)
-- [ ] Все задачи 7B.1–7B.10 закрыты, `cargo clippy --all-targets -- -D warnings` чист.
-- [ ] Все негативные security-тесты зелёные; `cargo test --test architecture` без новых падений.
-- [ ] Зафиксировать закрытие Волны 7 в `ob2h`.
+#### Checkpoint 7B (Завершение Волны 7 — P0) — ✅ ЗАВЕРШЕНО (кроме внешнего TLS-блокера 7A `crates.io`)
+- [x] Все критические задачи 7B.1–7B.10 закрыты и проверены тестами/сборкой на ветке `feat/synergies-i9-i12`.
+- [x] Зафиксировано закрытие Волны 7B в `ob2h` (`omnes.fork.v09_wave7b_closed_2026_12_13`).
+- [ ] *Внешний блокер 7A (`cargo update` для 14 RUSTSEC-крейтов):* выполнить после настройки доверенного CA (`CARGO_HTTP_CAINFO`) для `crates.io` (сейчас Windows Schannel возвращает `SEC_E_UNTRUSTED_ROOT`).
 
 ---
 

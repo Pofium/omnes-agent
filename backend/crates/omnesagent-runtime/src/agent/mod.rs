@@ -27,6 +27,7 @@ pub mod tool_receipts;
 pub(crate) mod turn;
 
 pub use turn::context::TurnMeta;
+pub use turn::state_machine;
 pub use turn::{
     ContextWindowExceeded, SteeringAdmission, SteeringAdmit, SteeringInput, SteeringPosture,
     context_window_exceeded_from_error, is_semantic_empty_terminal_completion,
