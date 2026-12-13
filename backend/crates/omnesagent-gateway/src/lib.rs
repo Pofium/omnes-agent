@@ -403,9 +403,14 @@ fn dirs_data_local() -> Option<std::path::PathBuf> {
     directories::BaseDirs::new().map(|d| d.data_local_dir().to_path_buf())
 }
 
+/// Extract the client IP from trusted reverse-proxy forwarding headers.
+///
+/// `#12114`: uses the **rightmost** valid `X-Forwarded-For` hop (the entry
+/// appended by the trusted proxy itself), preventing clients from spoofing the
+/// leftmost entry to evade rate limits.
 fn forwarded_client_ip(headers: &HeaderMap) -> Option<IpAddr> {
     if let Some(xff) = headers.get("X-Forwarded-For").and_then(|v| v.to_str().ok()) {
-        for candidate in xff.split(',') {
+        for candidate in xff.rsplit(',') {
             if let Some(ip) = parse_client_ip(candidate) {
                 return Some(ip);
             }
@@ -6099,7 +6104,8 @@ path = "{trigger_path}"
         );
 
         let key = client_key_from_request(Some(peer), &headers, true);
-        assert_eq!(key, "198.51.100.10");
+        // `#12114`: rightmost proxy-appended hop is used, not the client-spoofable leftmost IP.
+        assert_eq!(key, "203.0.113.11");
     }
 
     #[test]
