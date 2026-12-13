@@ -22,6 +22,7 @@ pub(crate) mod provider_call;
 pub(crate) mod redact;
 pub(crate) mod repetition;
 pub(crate) mod results_collect;
+pub mod state_machine;
 pub(crate) mod steering;
 pub(crate) mod stream_consume;
 pub(crate) mod stream_guard;
