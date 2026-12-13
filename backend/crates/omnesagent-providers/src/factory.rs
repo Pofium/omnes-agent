@@ -495,7 +495,7 @@ use omnesagent_config::schema::{
     CloudflareModelProviderConfig, CohereModelProviderConfig, CopilotModelProviderConfig,
     CustomModelProviderConfig, DeepinfraModelProviderConfig, DeepmystModelProviderConfig,
     DeepseekModelProviderConfig, DoubaoModelProviderConfig, FeatherlessModelProviderConfig,
-    FireworksModelProviderConfig, FriendliModelProviderConfig, GeminiCliModelProviderConfig,
+    FireworksModelProviderConfig, FriendliModelProviderConfig,
     GeminiModelProviderConfig, GithubModelsModelProviderConfig, GlmModelProviderConfig,
     GrokCliModelProviderConfig, GroqModelProviderConfig, HuggingfaceModelProviderConfig,
     HunyuanModelProviderConfig, HyperbolicModelProviderConfig, InceptionModelProviderConfig,
@@ -1520,28 +1520,6 @@ impl FamilyProviderFactory for CopilotModelProviderConfig {
     }
 }
 
-impl FamilyProviderFactory for GeminiCliModelProviderConfig {
-    const ENDPOINT: ProviderEndpoint = ProviderEndpoint::CliBacked;
-
-    fn create_provider(
-        &self,
-        alias: &str,
-        _key: Option<&str>,
-        _api_url: Option<&str>,
-        _opts: &ModelProviderRuntimeOptions,
-    ) -> Result<Box<dyn ModelProvider>> {
-        Ok(Box::new(
-            crate::gemini_cli::GeminiCliModelProvider::builder(alias)
-                .binary_path(self.binary_path.as_deref())
-                .build(),
-        ))
-    }
-
-    fn fallback_auth_ready(&self, _key: Option<&str>, _opts: &ModelProviderRuntimeOptions) -> bool {
-        true
-    }
-}
-
 impl FamilyProviderFactory for GrokCliModelProviderConfig {
     const ENDPOINT: ProviderEndpoint = ProviderEndpoint::CliBacked;
 
@@ -2151,7 +2129,7 @@ mod tests {
                 "{family} requires operator endpoint input"
             );
         }
-        for family in ["gemini_cli", "grok_cli", "kilocli"] {
+        for family in ["grok_cli", "kilocli"] {
             assert_eq!(
                 endpoint_for_family(family),
                 Some(ProviderEndpoint::CliBacked),

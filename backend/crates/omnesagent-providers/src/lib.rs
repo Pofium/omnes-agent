@@ -11,7 +11,6 @@ pub mod copilot;
 pub mod dispatch;
 pub mod factory;
 pub mod gemini;
-pub mod gemini_cli;
 pub mod grok_cli;
 // glm.rs excluded — not compiled in upstream (dead code with known issues)
 pub mod kilocli;
@@ -1424,7 +1423,6 @@ pub fn canonicalize_v2_model_provider_name(name: &str) -> &str {
         // Doubao / Volcengine.
         "volcengine" | "ark" | "doubao-cn" => "doubao",
         // Gemini CLI is its own typed slot (subprocess runtime).
-        "gemini-cli" => "gemini_cli",
         // Grok Build CLI is its own typed slot (subprocess runtime).
         "grok-cli" | "grokcli" => "grok_cli",
         // Stepfun-intl folds with a different uri at the schema layer.
@@ -2229,7 +2227,6 @@ pub fn list_model_providers() -> Vec<ModelProviderInfo> {
             ("perplexity", "Perplexity", false),
             ("cohere", "Cohere", false),
             ("copilot", "GitHub Copilot", false),
-            ("gemini_cli", "Gemini CLI", true),
             ("grok_cli", "Grok Build CLI", true),
             ("kilocli", "KiloCLI", true),
             ("kilo", "Kilo", false),
@@ -2451,7 +2448,6 @@ mod tests {
         );
         assert_eq!(recommendation("ollama"), None);
         assert_eq!(recommendation("atomic_chat"), None);
-        assert_eq!(recommendation("gemini_cli"), None);
         assert_eq!(recommendation("kilocli"), None);
         assert_eq!(recommendation("anthropic"), None);
     }
@@ -3498,9 +3494,6 @@ mod tests {
     }
 
     #[test]
-    fn factory_gemini_cli() {}
-
-    #[test]
     fn factory_grok_cli() {
         let error = match create_model_provider("grok_cli", None) {
             Ok(_) => panic!("unscoped grok_cli provider must fail"),
@@ -3610,7 +3603,6 @@ mod tests {
         assert_eq!(default_model_provider_url("gemini"), None);
         assert_eq!(default_model_provider_url("copilot"), None);
         assert_eq!(default_model_provider_url("custom"), None);
-        assert_eq!(default_model_provider_url("gemini_cli"), None);
         assert_eq!(
             default_model_provider_url("qianfan"),
             Some(QIANFAN_BASE_URL)
@@ -4084,7 +4076,6 @@ mod tests {
             "perplexity",
             "cohere",
             "copilot",
-            "gemini_cli",
             "kilocli",
             "nvidia",
             "astrai",

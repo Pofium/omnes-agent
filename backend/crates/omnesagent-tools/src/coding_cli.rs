@@ -112,8 +112,6 @@ impl CodingCliCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExternalCliKind {
-    /// Google Gemini CLI (`gemini`).
-    GeminiCli,
     /// Antigravity `agy` runner.
     AntigravityAgy,
     /// `gemini-api` CLI (api-key driven Gemini).
@@ -130,7 +128,6 @@ impl ExternalCliKind {
     /// Executable name resolved on the host PATH.
     pub fn program(self) -> &'static str {
         match self {
-            ExternalCliKind::GeminiCli => "gemini",
             ExternalCliKind::AntigravityAgy => "agy",
             ExternalCliKind::GeminiApiCli => "gemini-api",
             ExternalCliKind::Codex => "codex",
@@ -142,7 +139,6 @@ impl ExternalCliKind {
     /// Static argv. The prompt is deliberately absent (ADR-I5).
     pub fn args(self) -> &'static [&'static str] {
         match self {
-            ExternalCliKind::GeminiCli => &["--output-format", "stream-json"],
             ExternalCliKind::AntigravityAgy => &[],
             ExternalCliKind::GeminiApiCli => &["--output-format", "stream-json"],
             // `-` makes `codex exec` read the prompt from stdin.
@@ -157,8 +153,7 @@ impl ExternalCliKind {
     pub fn supports_stream_json(self) -> bool {
         matches!(
             self,
-            ExternalCliKind::GeminiCli
-                | ExternalCliKind::GeminiApiCli
+            ExternalCliKind::GeminiApiCli
                 | ExternalCliKind::Codex
                 | ExternalCliKind::Claude
         )
@@ -362,14 +357,13 @@ mod tests {
     use super::*;
     use crate::claude_code::ClaudeCodeTool;
     use crate::codex_cli::CodexCliTool;
-    use crate::gemini_cli::GeminiCliTool;
     use crate::opencode_cli::OpenCodeCliTool;
     use std::sync::Mutex;
     use omnesagent_api::tool::Tool;
     use omnesagent_config::autonomy::AutonomyLevel;
     use omnesagent_config::policy::SecurityPolicy;
     use omnesagent_config::schema::{
-        ClaudeCodeConfig, CodexCliConfig, GeminiCliConfig, OpenCodeCliConfig,
+        ClaudeCodeConfig, CodexCliConfig, OpenCodeCliConfig,
     };
 
     #[derive(Default)]
@@ -529,14 +523,6 @@ mod tests {
                 },
                 recorder.clone(),
             )),
-            Box::new(GeminiCliTool::new_with_executor(
-                security.clone(),
-                GeminiCliConfig {
-                    env_passthrough: passthrough.clone(),
-                    ..GeminiCliConfig::default()
-                },
-                recorder.clone(),
-            )),
             Box::new(OpenCodeCliTool::new_with_executor(
                 security,
                 OpenCodeCliConfig {
@@ -563,7 +549,7 @@ mod tests {
                 .iter()
                 .map(|command| command.program.clone())
                 .collect::<Vec<_>>(),
-            ["claude", "codex", "gemini", "opencode"]
+            ["claude", "codex", "opencode"]
                 .map(OsString::from)
                 .to_vec()
         );
@@ -709,7 +695,6 @@ mod tests {
         // Multi-line and dash-prefixed text must survive without shell quoting.
         let prompt = "first line\nsecond --flag line\ngit commit -m \"x\"\n";
         for kind in [
-            ExternalCliKind::GeminiCli,
             ExternalCliKind::AntigravityAgy,
             ExternalCliKind::GeminiApiCli,
             ExternalCliKind::Codex,
@@ -734,12 +719,12 @@ mod tests {
 
     #[test]
     fn external_cli_kind_reports_program_and_stream_json_support() {
-        assert_eq!(ExternalCliKind::GeminiCli.program(), "gemini");
+        assert_eq!(ExternalCliKind::GeminiApiCli.program(), "gemini-api");
         assert_eq!(ExternalCliKind::Codex.program(), "codex");
         assert_eq!(ExternalCliKind::Claude.program(), "claude");
         assert_eq!(ExternalCliKind::OpenCode.program(), "opencode");
 
-        assert!(ExternalCliKind::GeminiCli.supports_stream_json());
+        assert!(ExternalCliKind::GeminiApiCli.supports_stream_json());
         assert!(ExternalCliKind::Codex.supports_stream_json());
         assert!(!ExternalCliKind::OpenCode.supports_stream_json());
         assert!(!ExternalCliKind::AntigravityAgy.supports_stream_json());

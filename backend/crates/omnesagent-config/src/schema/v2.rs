@@ -787,11 +787,6 @@ fn normalize_provider_type(
         return ("doubao".to_string(), incoming_alias.to_string(), extras);
     }
 
-    // gemini-cli stays as a separate slot (subprocess runtime, not a synonym)
-    if raw == "gemini-cli" {
-        return ("gemini_cli".to_string(), incoming_alias.to_string(), extras);
-    }
-
     // stepfun-intl folds into stepfun with a different uri
     if matches!(raw, "stepfun-intl" | "step-intl") {
         extras.push((

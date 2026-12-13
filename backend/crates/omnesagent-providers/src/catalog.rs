@@ -22,7 +22,6 @@ pub fn catalog_source_for(family: &str) -> Option<(Option<&'static str>, Option<
         "azure" => (Some("azure"), None),
         "bedrock" => (Some("amazon-bedrock"), None),
         "gemini" => (Some("google"), Some("google")),
-        "gemini_cli" => (Some("google"), Some("google")),
         "grok_cli" => (Some("xai"), Some("x-ai")),
         "openrouter" => (Some("openrouter"), Some("openrouter")),
         "copilot" => (Some("github-copilot"), None),

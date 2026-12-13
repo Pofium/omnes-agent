@@ -595,12 +595,6 @@ pub struct Config {
     #[group = "Integrations"]
     pub codex_cli: CodexCliConfig,
 
-    /// Gemini CLI tool configuration (`[gemini_cli]`).
-    #[serde(default)]
-    #[nested]
-    #[group = "Integrations"]
-    pub gemini_cli: GeminiCliConfig,
-
     /// OpenCode CLI tool configuration (`[opencode_cli]`).
     #[serde(default)]
     #[nested]

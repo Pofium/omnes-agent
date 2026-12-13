@@ -243,10 +243,6 @@ pub use claude_code_runner::*;
 mod codex_cli;
 pub use codex_cli::*;
 
-// Gemini CLI tool config (the `[gemini_cli]` section) lives in its own module;
-// re-exported here so `crate::schema::GeminiCliConfig` is unchanged.
-mod gemini_cli;
-pub use gemini_cli::*;
 
 // OpenCode CLI tool config (the `[opencode_cli]` section) lives in its own
 // module; re-exported here so `crate::schema::OpenCodeCliConfig` is unchanged.
@@ -4639,7 +4635,6 @@ auto_save = true
             claude_code: ClaudeCodeConfig::default(),
             claude_code_runner: ClaudeCodeRunnerConfig::default(),
             codex_cli: CodexCliConfig::default(),
-            gemini_cli: GeminiCliConfig::default(),
             opencode_cli: OpenCodeCliConfig::default(),
             sop: SopConfig::default(),
             shell_tool: ShellToolConfig::default(),
@@ -5703,7 +5698,6 @@ default_temperature = 0.7
             claude_code: ClaudeCodeConfig::default(),
             claude_code_runner: ClaudeCodeRunnerConfig::default(),
             codex_cli: CodexCliConfig::default(),
-            gemini_cli: GeminiCliConfig::default(),
             opencode_cli: OpenCodeCliConfig::default(),
             sop: SopConfig::default(),
             shell_tool: ShellToolConfig::default(),
