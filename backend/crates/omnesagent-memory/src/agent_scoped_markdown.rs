@@ -50,6 +50,16 @@ impl AgentScopedMarkdownMemory {
         entries
     }
 
+    fn rank_merged(merged: &mut Vec<MemoryEntry>, limit: usize) {
+        merged.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.timestamp.as_str().cmp(a.timestamp.as_str()))
+        });
+        merged.truncate(limit);
+    }
+
     /// Lighter-weight variant for non-merged reads (own-only `get`,
     /// `list`): set attribution without rewriting the key. Used by
     /// `get` / `list` where the row already comes from the bound
@@ -149,7 +159,7 @@ impl Memory for AgentScopedMarkdownMemory {
                 ),
             }
         }
-        merged.truncate(limit);
+        Self::rank_merged(&mut merged, limit);
         Ok(merged)
     }
 
@@ -202,7 +212,7 @@ impl Memory for AgentScopedMarkdownMemory {
                 ),
             }
         }
-        merged.truncate(limit);
+        Self::rank_merged(&mut merged, limit);
         Ok(merged)
     }
 
