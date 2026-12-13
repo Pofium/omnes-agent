@@ -2373,14 +2373,23 @@ impl Channel for DiscordChannel {
                                 let app_id = d.get("application_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
                                 let command = d.get("data").and_then(|x| x.get("name")).and_then(|v| v.as_str()).unwrap_or("").to_string();
                                 // user is under `member.user` (guild) or `user` (DM)
-                                let user_id = d
+                                let interaction_user = d
                                     .get("member")
                                     .and_then(|m| m.get("user"))
-                                    .or_else(|| d.get("user"))
+                                    .or_else(|| d.get("user"));
+                                let user_id = interaction_user
                                     .and_then(|u| u.get("id"))
                                     .and_then(|v| v.as_str())
                                     .unwrap_or("")
                                     .to_string();
+                                // `#12065`: allowlisted Discord bots must never answer tool approvals or component gates.
+                                let interaction_is_bot = interaction_user
+                                    .and_then(|u| u.get("bot"))
+                                    .and_then(serde_json::Value::as_bool)
+                                    .unwrap_or(false);
+                                if interaction_is_bot {
+                                    continue;
+                                }
                                 // `/ask` carries a `prompt` option; skill
                                 // commands carry `input`. Extract both —
                                 // routing happens in the spawned task.
@@ -2572,14 +2581,23 @@ impl Channel for DiscordChannel {
                                 } else {
                                     Vec::new()
                                 };
-                                let user_id = d
+                                let interaction_user = d
                                     .get("member")
                                     .and_then(|m| m.get("user"))
-                                    .or_else(|| d.get("user"))
+                                    .or_else(|| d.get("user"));
+                                let user_id = interaction_user
                                     .and_then(|u| u.get("id"))
                                     .and_then(|v| v.as_str())
                                     .unwrap_or("")
                                     .to_string();
+                                // `#12065`: allowlisted Discord bots must never answer tool approvals or component gates.
+                                let interaction_is_bot = interaction_user
+                                    .and_then(|u| u.get("bot"))
+                                    .and_then(serde_json::Value::as_bool)
+                                    .unwrap_or(false);
+                                if interaction_is_bot {
+                                    continue;
+                                }
                                 let interaction_guild = d
                                     .get("guild_id")
                                     .and_then(serde_json::Value::as_str)
@@ -2977,14 +2995,23 @@ impl Channel for DiscordChannel {
                             } else if itype == 4 {
                                 let interaction_id = d.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
                                 let interaction_token = d.get("token").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                                let user_id = d
+                                let interaction_user = d
                                     .get("member")
                                     .and_then(|m| m.get("user"))
-                                    .or_else(|| d.get("user"))
+                                    .or_else(|| d.get("user"));
+                                let user_id = interaction_user
                                     .and_then(|u| u.get("id"))
                                     .and_then(|v| v.as_str())
                                     .unwrap_or("")
                                     .to_string();
+                                // `#12065`: allowlisted Discord bots must never answer tool approvals or component gates.
+                                let interaction_is_bot = interaction_user
+                                    .and_then(|u| u.get("bot"))
+                                    .and_then(serde_json::Value::as_bool)
+                                    .unwrap_or(false);
+                                if interaction_is_bot {
+                                    continue;
+                                }
                                 let interaction_guild = d
                                     .get("guild_id")
                                     .and_then(serde_json::Value::as_str)
@@ -3126,7 +3153,12 @@ impl Channel for DiscordChannel {
                     }
 
                     // Skip bot messages (unless listen_to_bots is enabled)
-                    if !self.listen_to_bots && d.get("author").and_then(|a| a.get("bot")).and_then(serde_json::Value::as_bool).unwrap_or(false) {
+                    let author_is_bot = d
+                        .get("author")
+                        .and_then(|a| a.get("bot"))
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false);
+                    if !self.listen_to_bots && author_is_bot {
                         continue;
                     }
 
@@ -3268,8 +3300,11 @@ impl Channel for DiscordChannel {
                     };
 
                     // Intercept approval replies before forwarding to the agent.
-                    if let Some((token, response)) =
-                        crate::util::parse_approval_reply(&final_content)
+                    // `#12065`: allowlisted Discord bots must never be allowed to
+                    // answer tool approvals, even when `listen_to_bots` is true.
+                    if !author_is_bot
+                        && let Some((token, response)) =
+                            crate::util::parse_approval_reply(&final_content)
                     {
                         let mut map = self.pending_approvals.lock().await;
                         if let Some(sender) = map.remove(&token) {
