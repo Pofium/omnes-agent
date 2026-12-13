@@ -296,6 +296,10 @@ impl PluginState {
             inbound: spec.inbound,
             limits: StoreLimitsBuilder::new()
                 .memory_size(spec.limits.max_memory_bytes)
+                // `#12223`: bound memory and table counts so a guest cannot
+                // bypass `max_memory_bytes` by declaring multiple memories.
+                .memories(1)
+                .tables(spec.limits.max_instances.max(4))
                 .table_elements(spec.limits.max_table_elements)
                 .instances(spec.limits.max_instances)
                 .build(),
