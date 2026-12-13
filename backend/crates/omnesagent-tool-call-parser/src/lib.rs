@@ -1035,7 +1035,7 @@ fn parse_minimax_invoke_calls(response: &str) -> Option<(String, Vec<ParsedToolC
     Some((text, calls))
 }
 
-const TOOL_CALL_OPEN_TAGS: [&str; 8] = [
+const TOOL_CALL_OPEN_TAGS: [&str; 9] = [
     "<tool_call>",
     "<tool_calls>",
     "<toolcall>",
@@ -1047,9 +1047,10 @@ const TOOL_CALL_OPEN_TAGS: [&str; 8] = [
     "<invoke>",
     "<minimax:tool_call>",
     "<minimax:toolcall>",
+    "<|tool_call_start|>",
 ];
 
-const TOOL_CALL_CLOSE_TAGS: [&str; 8] = [
+const TOOL_CALL_CLOSE_TAGS: [&str; 9] = [
     "</tool_call>",
     "</tool_calls>",
     "</toolcall>",
@@ -1058,6 +1059,7 @@ const TOOL_CALL_CLOSE_TAGS: [&str; 8] = [
     "</invoke>",
     "</minimax:tool_call>",
     "</minimax:toolcall>",
+    "<|tool_call_end|>",
 ];
 
 fn find_first_tag<'a>(haystack: &str, tags: &'a [&'a str]) -> Option<(usize, &'a str)> {
@@ -2188,6 +2190,7 @@ pub fn parse_tool_calls(response: &str) -> (String, Vec<ParsedToolCall>) {
             "<invoke>" => Some("</invoke>"),
             "<minimax:tool_call>" => Some("</minimax:tool_call>"),
             "<minimax:toolcall>" => Some("</minimax:toolcall>"),
+            "<|tool_call_start|>" => Some("<|tool_call_end|>"),
             _ => None,
         }) else {
             break;
@@ -5610,5 +5613,15 @@ Let me check the result."#;
         assert_eq!(strip_trailing_terminal_markers("<eom>\n"), "");
         assert_eq!(strip_trailing_terminal_markers("<|eom|>  "), "");
         assert_eq!(strip_trailing_terminal_markers("<eom>\n<|eom|>"), "");
+    }
+
+    #[test]
+    fn parse_tool_calls_handles_lfm_tool_call_start_end_tags() {
+        let input = "Checking now.\n<|tool_call_start|>{\"name\":\"shell\",\"arguments\":{\"command\":\"pwd\"}}<|tool_call_end|>";
+        let (text, calls) = parse_tool_calls(input);
+        assert_eq!(text, "Checking now.");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "shell");
+        assert_eq!(calls[0].arguments["command"], "pwd");
     }
 }
