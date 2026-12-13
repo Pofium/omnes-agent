@@ -93,7 +93,7 @@ pub(crate) async fn prepare_tool_calls(
     tool_calls: &[ParsedToolCall],
     seen_tool_signatures: &mut HashSet<(String, String)>,
     prompt_approval_tool_signatures: &mut HashSet<(String, String)>,
-    repetition_inspector: &mut super::repetition::RepetitionInspector,
+    tool_inspection_manager: &mut super::tool_inspection::ToolInspectionManager,
     iteration: usize,
     dedup_enabled: bool,
 ) -> Result<PreparedToolCalls> {
@@ -176,11 +176,17 @@ pub(crate) async fn prepare_tool_calls(
 
         crate::agent::set_runtime_approved_arg(&tool_name, &mut tool_args, false);
 
-        // ── Repetition guard (Goose Ф-I9.3) ─────────────────────────────
-        if let super::repetition::RepetitionVerdict::Interrupt {
-            consecutive_count,
-            explanation,
-        } = repetition_inspector.inspect(&tool_name, &tool_args)
+        // ── Unified pre-tool inspection chain (Goose Ф-I10.1: Repetition → Egress → Security → Adversary → Permission) ──
+        let read_only_hint = ctx
+            .approval
+            .map_or(true, |mgr| !mgr.needs_approval_for_args(&tool_name, &tool_args));
+        if let super::tool_inspection::InspectionVerdict::Deny { inspector, reason } =
+            tool_inspection_manager.inspect(&super::tool_inspection::InspectionContext {
+                tool_name: &tool_name,
+                tool_args: &tool_args,
+                read_only_hint,
+                read_only_mode: false,
+            })
         {
             ::omnesagent_log::record!(
                 WARN,
@@ -191,26 +197,26 @@ pub(crate) async fn prepare_tool_calls(
                         "model": ctx.model,
                         "iteration": iteration + 1,
                         "tool": tool_name,
+                        "inspector": inspector,
                         "arguments": scrub_credentials(&tool_args.to_string()),
-                        "consecutive_count": consecutive_count,
-                        "repetition_interrupted": true,
+                        "reason": reason,
                         "trace_id": ctx.turn_id,
                     })),
-                "tool_call_repetition_interrupted"
+                "tool_call_inspection_denied"
             );
             if let Some(tx) = ctx.on_delta {
                 let _ = tx
                     .send(StreamDelta::Status(format!(
                         "\u{274c} {}: {}\n",
                         tool_name,
-                        truncate_with_ellipsis(&scrub_credentials(&explanation), 200)
+                        truncate_with_ellipsis(&scrub_credentials(&reason), 200)
                     )))
                     .await;
             }
             let outcome = ToolExecutionOutcome {
-                output: explanation.clone(),
+                output: reason.clone(),
                 success: false,
-                error_reason: Some(explanation),
+                error_reason: Some(reason),
                 duration: Duration::ZERO,
                 receipt: None,
                 output_data: None,
@@ -466,8 +472,8 @@ mod tests {
         }];
         let mut seen = HashSet::new();
         let mut prompt_seen = HashSet::new();
-        let mut repetition_inspector =
-            crate::agent::turn::repetition::RepetitionInspector::default();
+        let mut tool_inspection_manager =
+            crate::agent::turn::tool_inspection::ToolInspectionManager::default_chain(None);
         let mut prepared: PreparedToolCalls = prepare_tool_calls(
             &ctx,
             &tools_registry,
@@ -475,7 +481,7 @@ mod tests {
             &tool_calls,
             &mut seen,
             &mut prompt_seen,
-            &mut repetition_inspector,
+            &mut tool_inspection_manager,
             0,
             false,
         )

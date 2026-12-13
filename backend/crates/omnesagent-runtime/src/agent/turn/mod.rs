@@ -26,6 +26,7 @@ pub(crate) mod steering;
 pub(crate) mod stream_consume;
 pub(crate) mod stream_guard;
 pub(crate) mod thinking_recovery;
+pub(crate) mod tool_inspection;
 pub(crate) mod tool_specs;
 pub(crate) mod vision_route;
 
@@ -747,7 +748,10 @@ async fn run_tool_call_loop_impl<'a>(
     let mut prompt_approval_tool_signatures: HashSet<(String, String)> = HashSet::new();
     let mut auto_continue_rounds: usize = 0;
     let mut thinking_recovery = thinking_recovery::ThinkingRecovery::new();
-    let mut repetition_inspector = repetition::RepetitionInspector::default();
+    let inspection_workspace_dir =
+        config.map(|cfg| cfg.agent_workspace_dir(agent_alias.unwrap_or_default()));
+    let mut tool_inspection_manager =
+        tool_inspection::ToolInspectionManager::default_chain(inspection_workspace_dir.as_deref());
 
     // Shared-ref context for the turn step functions. Every `&mut` the loop
     // owns stays a loop local passed as an explicit argument (RUN_SHEET
@@ -1642,7 +1646,7 @@ async fn run_tool_call_loop_impl<'a>(
             &tool_calls,
             &mut seen_tool_signatures,
             &mut prompt_approval_tool_signatures,
-            &mut repetition_inspector,
+            &mut tool_inspection_manager,
             iteration,
             knobs.dedup_enabled,
         )
