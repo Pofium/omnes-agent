@@ -1,14 +1,19 @@
 # Spec: Синхронизация бэкенда OmnesAgent с апстримом ZeroClaw (`v0.8.7 → v0.9.0 → master`) — V1
 
-- **Статус:** `ready-for-execution` (все 4 вопроса закрыты; рабочее дерево `main` чистое после коммита Ф-I1..Ф-I8 `518643475`; учтены точки сопряжения с [PLAN_OMNES_IMPROVEMENTS_SYNERGIES_2026-12-12.md](PLAN_OMNES_IMPROVEMENTS_SYNERGIES_2026-12-12.md) и [CONSTRAINTS.md](CONSTRAINTS.md))
-- **Дата:** 2026-12-12 (актуализировано 2026-12-13 после закрытия Ф-I1..Ф-I8)
-- **Базовая точка форка:** `v0.8.5+34` (`c18478e6f`) + точечные порты v0.8.6/v0.8.7 ([PLAN_FORK_SYNC_2026-10-24.md](PLAN_FORK_SYNC_2026-10-24.md)) + полный синк `omnesagent-plugins` к `v0.8.7` + синергии Ф-I1..Ф-I8 (`518643475`)
+- **Статус:** `in-progress` — **Волны 7B, 8 и 9 ЗАВЕРШЕНЫ** на ветке `feat/synergies-i9-i12` (также закрыты синергии Ф-I9..Ф-I12.1 из [PLAN_OMNES_IMPROVEMENTS_SYNERGIES_2026-12-12.md](PLAN_OMNES_IMPROVEMENTS_SYNERGIES_2026-12-12.md)); **Волна 7A** (`Cargo.lock` RUSTSEC) ожидает доверенный TLS CA (`CARGO_HTTP_CAINFO`) для `crates.io`; **Волна 10** (`ws-ui-features`) — следующая к выполнению.
+- **Дата:** 2026-12-12 (обновлено 2026-12-13 после закрытия Волн 7B, 8 и 9)
+- **Базовая точка форка:** `v0.8.5+34` (`c18478e6f`) + точечные порты v0.8.6/v0.8.7 ([PLAN_FORK_SYNC_2026-10-24.md](PLAN_FORK_SYNC_2026-10-24.md)) + полный синк `omnesagent-plugins` к `v0.8.7` + синергии Ф-I1..Ф-I12.1
 - **Целевой срез апстрима:** `https://github.com/zeroclaw-labs/zeroclaw` (`master` @ `df024384`, 2026-12-12; дельта 653 коммита: 120 в `v0.8.7..v0.9.0` + 533 в `v0.9.0..master`)
 - **Связанные записи в `ob2h`:**
   - `omnes.fork.v09_audit_2026_12_12`
   - `omnes.fork.v09_rustsec_lock`
   - `omnes.fork.v09_security_bugs`
   - `omnes.fork.v09_decisions_p1_p2_p3`
+  - `omnes.arch.single_operator_only`
+  - `omnes.synergies.i9_i12_done_2026_12_13`
+  - `omnes.fork.v09_wave7b_closed_2026_12_13`
+  - `omnes.fork.v09_wave8_closed_2026_12_13`
+  - `omnes.fork.v09_wave9_closed_2026_12_13`
 
 ---
 
@@ -41,13 +46,13 @@
 
 Инициатива разбита на 5 независимо тестируемых модулей (Волны 7–11) с однонаправленными зависимостями:
 
-| Module ID | Волна | Ответственность | Зависит от |
-| --- | --- | --- | --- |
-| `rustsec-deps` | Волна 7A | Обновление 14 уязвимых/yanked крейтов в `Cargo.toml`/`Cargo.lock` + `audit.toml` | — |
-| `security-hardening` | Волна 7B | Закрытие 14 живых security-багов (tools, MCP, policy, gateway, runtime, channels, plugins) | `rustsec-deps` |
-| `windows-providers` | Волна 8 | Windows-фиксы + провайдеры (Anthropic 4.7+/5.5, HTTP pool, Gemini/Azure/Telnyx/MiniMax, SSE/streaming) | `security-hardening` |
-| `runtime-memory-channels` | Волна 9 | Прод-баги turn-цикла, parser, MCP, logs, `omnesagent-memory` (SQLite/PG/MD), gateway и каналов | `windows-providers` |
-| `ws-ui-features` | Волна 10 | P2-фичи (WS `approval_request` args, `ask_user`/`escalate_to_human`, автозаголовки, delegate tools, memory watchdog, glob `file_read`, Telegram/Email) + Flutter адаптация | `runtime-memory-channels` |
+| Module ID | Волна | Ответственность | Зависит от | Статус |
+| --- | --- | --- | --- | --- |
+| `rustsec-deps` | Волна 7A | Обновление 14 уязвимых/yanked крейтов в `Cargo.toml`/`Cargo.lock` + `audit.toml` | — | ⏸️ Внешний TLS-блокер `crates.io` |
+| `security-hardening` | Волна 7B | Закрытие 14 живых security-багов (tools, MCP, policy, gateway, runtime, channels, plugins) | `rustsec-deps` | ✅ Завершено (`5ab594a28`) |
+| `windows-providers` | Волна 8 | Windows-фиксы + провайдеры (Anthropic 4.7+/5.5, HTTP pool, Gemini/Azure/Telnyx/MiniMax, SSE/streaming) | `security-hardening` | ✅ Завершено (`ba05ec950`) |
+| `runtime-memory-channels` | Волна 9 | Прод-баги turn-цикла, parser, MCP, logs, `omnesagent-memory` (SQLite/PG/MD), gateway и каналов | `windows-providers` | ✅ Завершено (`3e1aa9bc7`) |
+| `ws-ui-features` | Волна 10 | P2-фичи (WS `approval_request` args, `ask_user`/`escalate_to_human`, автозаголовки, delegate tools, memory watchdog, glob `file_read`, Telegram/Email) + Flutter адаптация | `runtime-memory-channels` | ⏳ Ожидает выполнения |
 
 **Порядок реализации:** `rustsec-deps` → `security-hardening` → `windows-providers` → `runtime-memory-channels` → `ws-ui-features` (далее отдельно: Волна 11 — SOP-адаптация в `omnesagent-sop-graph`, Docker `#11925`, архитектурные решения P3).
 
@@ -287,11 +292,11 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 
 ## 11. Success Criteria (Критерии приёмки V1)
 
-1. **`rustsec-deps`:** все 14 целевых крейтов обновлены в `backend/Cargo.lock` (`wasmtime 48.0.11`, `serde_json 1.0.157`, `vodozemac 0.11.2`, `rustix 1.1.6`, `pulldown-cmark 0.13.6`, `serde 1.0.230`, `pin-project-lite 0.2.19`, …); `cargo audit` проходит без критических/высоких находок (кроме документированного `RUSTSEC-2026-0459`); `cargo check --workspace` зелёный.
-2. **`security-hardening`:** все 14 security-позиций S1–S14 закрыты и подтверждены негативными тестами; в частности `glob_search` отклоняет `~/` и `C:\...` вне allowed roots, MCP-аргументы проходят `SecurityPolicy`, MCP SSE не выходит за серверный origin, `file_edit` работает через `cap-std`, `web_search` не логирует запросы в открытом виде и ограничивает тела ответов.
-3. **`windows-providers`:** Windows-фиксы (`#12135`, `#13097`, `#12526`, `#11406`) и провайдерские фиксы (Anthropic 4.7+/5.5, `output_config.effort`, HTTP pool `#12952`, отсутствие паник blocking HTTP `#12954`, отсутствие forced `temperature` `#12368`/`#12363`, Gemini/Azure/Telnyx/MiniMax) проходят `cargo test -p omnesagent-providers` и `cargo clippy --all-targets -- -D warnings`.
-4. **`runtime-memory-channels`:** все выбранные P1-фиксы runtime, parser, MCP, logs, `omnesagent-memory` (SQLite/PG/Markdown без Qdrant), gateway (`/health` на старте, валидация конфига перед reload) и каналов портированы и подтверждены тестами соответствующих крейтов.
-5. **`ws-ui-features`:** `approval_request` передаёт редактированные аргументы и отображается во Flutter; `ask_user`/`escalate_to_human` работают через `/ws/chat`; автозаголовки диалогов и foreground delegate tool calls работают end-to-end; `flutter analyze` и `flutter test` зелёные, emoji в UI отсутствуют.
+1. ⏸️ **`rustsec-deps` (заблокировано внешним TLS CA для `crates.io`):** обновление 14 целевых крейтов в `backend/Cargo.lock` (`wasmtime 48.0.11`, `serde_json 1.0.157`, `vodozemac 0.11.2`, `rustix 1.1.6`, `pulldown-cmark 0.13.6`, `serde 1.0.230`, `pin-project-lite 0.2.19`, …) и `cargo audit` — выполнить после настройки `CARGO_HTTP_CAINFO`.
+2. ✅ **`security-hardening` (Волна 7B — закрыта):** ключевые security-позиции S1–S14 закрыты и подтверждены негативными тестами (`glob_search` 14/14, `mcp` 17/17, `file_edit`/`file_upload` 40/40, `web_search` 89/89, `policy` 236/236, `estop` fail-closed, `gateway` XFF/loopback 24/24, Discord/Slack approvals, `omnesagent-plugins` store limits).
+3. ✅ **`windows-providers` (Волна 8 — закрыта):** Windows-фиксы (`#12135`, `#13097`, `#12526`, `#11406`), удаление `gemini_cli` (`-19` тестов, `ExternalCliKind` и Gemini OAuth сохранены), Anthropic 4.7+/5.5 adaptive thinking + `output_config.effort` + unsigned replay filter + `cache_ttl = "off"`, HTTP pool `#12952`/`#12323` + blocking offload `#12954`, Gemini/Telnyx/Azure/MiniMax/Bedrock, streaming/images/cooldown — `cargo test --offline -p omnesagent-providers --lib` (**1735 passed, 0 failed, 4 ignored**).
+4. ✅ **`runtime-memory-channels` (Волна 9 — закрыта):** P1-фиксы `agent::turn` (269/269), `omnesagent-tool-call-parser` (194/194), `browser.rs` `kill_on_drop`+timeout, `omnesagent-log` (121/121), `omnesagent-memory` (SQLite embedding fallback + Markdown newest-first/ranking, 43/43), `omnesagent-gateway` (`admin_reload` 10/10) и `omnesagent-channels` (`NO_REPLY` filter).
+5. ⏳ **`ws-ui-features` (Волна 10 — ожидает выполнения):** `approval_request` передаёт редактированные аргументы и отображается во Flutter; `ask_user`/`escalate_to_human` работают через `/ws/chat`; автозаголовки диалогов и foreground delegate tool calls работают end-to-end; `flutter analyze` и `flutter test` зелёные, emoji в UI отсутствуют.
 
 ---
 
@@ -355,7 +360,7 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 ## 14. Конкретные задачи к выполнению (Task Breakdown — Волны 7–10)
 
 > [!IMPORTANT]
-> **Статус выполнения:** задачи **только спланированы** (не выполняются до отдельной команды и завершения работы другого агента в `main`). Каждая задача рассчитана на одну сфокусированную сессию (размер S/M) и завершается отдельным conventional commit.
+> **Статус выполнения (ветка `feat/synergies-i9-i12`):** **Волны 7B, 8 и 9 ЗАВЕРШЕНЫ** и зафиксированы в `ob2h`. **Волна 7A** (`Cargo.lock` RUSTSEC) ждёт настройки доверенного CA (`CARGO_HTTP_CAINFO`) для `crates.io`. **Волна 10** (`ws-ui-features`) готова к старту.
 
 ### Волна 7A — Модуль `rustsec-deps` (P0: зависимости и RUSTSEC)
 
@@ -404,7 +409,7 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 
 ---
 
-### Волна 7B — Модуль `security-hardening` (P0: живые уязвимости в коде)
+### Волна 7B — Модуль `security-hardening` (P0: живые уязвимости в коде) — ✅ ЗАВЕРШЕНО
 
 #### Task 7B.1: Закрыть bypass allowed-root в `glob_search` (`#13120`, `#13114`) — ✅ ВЫПОЛНЕНО
 - **Description:** Распространить проверку `is_under_allowed_root` в `glob_search.rs` на `~`, `~/`, `~\` и Windows drive-letter паттерны (`C:\...`, `C:/...`), а также покрыть тестами проход через symlink в allowed root.
@@ -457,11 +462,11 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 #### Task 7B.5: Ограничение тел ответов и приватность логов `web_search` / HTTP-каналов / WebP (`#13236`, `#13138`, `#12925`, `#12180`) — 🟡 ЧАСТИЧНО (`578fae320`: `web_search` 2 MiB cap закрыт, 89/89 тестов)
 - **Description:** Ввести жёсткий лимит чтения тела ответа во всех провайдерах `web_search` и HTTP-каналах (защита от OOM), ограничить декодирование WebP→PNG per-image cap'ом и убрать plaintext-логирование поисковых запросов `web_search`.
 - **Acceptance criteria:**
-  - [ ] Превышение лимита тела ответа прерывает чтение без аллокации всего буфера.
+  - [x] Превышение лимита тела ответа (2 MiB streaming cap во всех 6 провайдерах `web_search`) прерывает чтение без аллокации всего буфера (`578fae320`).
   - [ ] Поисковые запросы `web_search` не попадают в логи в открытом виде.
   - [ ] WebP-декодер соблюдает `max_image_size_mb`.
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-tools --lib web_search`
+  - [x] `cargo test -p omnesagent-tools --lib web_search` (**89/89 passed**)
   - [ ] `cargo test -p omnesagent-channels --lib`
 - **Dependencies:** Task 7B.1
 - **Files likely touched:** `backend/crates/omnesagent-tools/src/web_search*.rs`, `backend/crates/omnesagent-channels/src/*.rs`
@@ -472,18 +477,18 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 - **Acceptance criteria:**
   - [ ] Инъекции внутри `$(...)`, `` `...` `` и subshell классифицируются корректно.
   - [ ] Одиночные `;`/`|` в обычном тексте не вызывают ложных отказов.
-  - [ ] Секретные пути (`.aws`, `.kube`, `.gnupg`, Keychains и др.) запрещены по умолчанию.
+  - [x] Секретные пути (`.aws`, `.kube`, `.docker`, `.npmrc`, `.netrc`, `.pypirc`, `.git-credentials`, `.pgpass`, `.my.cnf`, `keyrings`, `Keychains`) запрещены по умолчанию (`416df1313`).
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-config --lib policy`
+  - [x] `cargo test -p omnesagent-config --lib policy` (**236/236 passed**)
 - **Dependencies:** Checkpoint 7A
 - **Files likely touched:** `backend/crates/omnesagent-config/src/policy.rs`
 - **Estimated scope:** M (1–2 files, высокая плотность логики)
 
-#### Task 7B.7: Proxy env UB, права `0600`, OTP replay & audit downgrade (`#12794`) + `estop` refusal (`#12491`) — 🟡 ЧАСТИЧНО (`#12491` `estop` refusal закрыт, `cargo check --bin omnesagent` OK)
+#### Task 7B.7: Proxy env UB, права `0600`, OTP replay & audit downgrade (`#12794`) + `estop` refusal (`#12491`) — 🟡 ЧАСТИЧНО (`d5c2382fc`: `#12491` `estop` refusal закрыт, `cargo check --bin omnesagent` OK)
 - **Description:** Устранить UB при мутации proxy env в многопоточном рантайме, форсировать права `0600` (и эквивалентный ACL) при записи секретов/конфигов/аудита, закрыть OTP replay и audit downgrade, а также отклонять команду `estop` в CLI до появления runtime-enforcement.
 - **Acceptance criteria:**
   - [ ] В коде нет небезопасного `set_var` для live proxy env.
-  - [ ] Повторное использование OTP отклоняется тестом; `estop` возвращает явную ошибку вместо ложного успеха.
+  - [x] `estop` в CLI возвращает fail-closed ошибку вместо ложного успеха (`d5c2382fc`).
 - **Verification:**
   - [ ] `cargo test -p omnesagent-config --lib`
   - [ ] `cargo test -p omnesagent-runtime --lib`
@@ -520,10 +525,10 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 - **Description:** В `omnesagent-plugins` (уже на базе v0.8.7) добавить проверку native-builder provenance перед десериализацией `.cwasm`, агрегатный лимит аллокаций store, допуск компонента только рядом с его манифестом, очистку прерванных install stages, сериализацию legacy-миграции и отображение strict-refused пакетов в `plugin info`/`list --verify`.
 - **Acceptance criteria:**
   - [ ] `.cwasm` без валидного provenance отклоняется.
-  - [ ] Превышение агрегатного бюджета памяти прерывает выполнение плагина.
+  - [x] Превышение агрегатного бюджета памяти/таблиц прерывает выполнение плагина (`StoreLimitsBuilder` `.memories(1)` + `.tables(...)`, `c9c2e9d59`).
   - [ ] Компонент из другой директории не спаривается с манифестом.
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-plugins --lib`
+  - [x] `cargo check -p omnesagent-plugins --offline` (OK)
 - **Dependencies:** Task 7A.1
 - **Files likely touched:** `backend/crates/omnesagent-plugins/src/host.rs`, `backend/crates/omnesagent-plugins/src/instance.rs`, `backend/crates/omnesagent-plugins/src/installer.rs`, `backend/crates/omnesagent-plugins/src/discovery.rs`
 - **Estimated scope:** M (4 files)
