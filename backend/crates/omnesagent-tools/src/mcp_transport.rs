@@ -164,29 +164,51 @@ fn load_tls_ca_pem(config: &McpServerConfig, path: &str) -> Result<Vec<u8>> {
     Ok(pem)
 }
 
+/// Return `true` when two URLs share the exact same `(scheme, host, port)` origin.
+fn urls_share_origin(base: &reqwest::Url, candidate: &reqwest::Url) -> bool {
+    base.scheme().eq_ignore_ascii_case(candidate.scheme())
+        && base
+            .host_str()
+            .zip(candidate.host_str())
+            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+        && base.port_or_known_default() == candidate.port_or_known_default()
+}
+
 /// Build the shared HTTP client for remote MCP transports.
 ///
 /// The optional server-specific CA is additive: system/default roots remain
 /// enabled, and normal chain and hostname verification stay in force.
+/// Redirects are always confined to the configured server origin (#12149).
 fn build_remote_http_client(config: &McpServerConfig) -> Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder();
+    let server_name = config.name.clone();
+    let require_https = config.tls_ca_cert_path.is_some();
+    let configured_origin = config
+        .url
+        .as_deref()
+        .and_then(|u| reqwest::Url::parse(u).ok());
+
+    builder = builder.redirect(reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= 10 {
+            attempt.error(std::io::Error::other(format!(
+                "MCP server `{server_name}`: too many redirects"
+            )))
+        } else if require_https && attempt.url().scheme() != "https" {
+            attempt.error(std::io::Error::other(format!(
+                "MCP server `{server_name}`: tls_ca_cert_path forbids redirecting to plaintext"
+            )))
+        } else if let Some(ref origin) = configured_origin
+            && !urls_share_origin(origin, attempt.url())
+        {
+            attempt.error(std::io::Error::other(format!(
+                "MCP server `{server_name}`: redirect target leaves configured server origin"
+            )))
+        } else {
+            attempt.follow()
+        }
+    }));
 
     if let Some(path) = config.tls_ca_cert_path.as_deref() {
-        let server_name = config.name.clone();
-        builder = builder.redirect(reqwest::redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() >= 10 {
-                attempt.error(std::io::Error::other(format!(
-                    "MCP server `{server_name}`: too many redirects"
-                )))
-            } else if attempt.url().scheme() == "https" {
-                attempt.follow()
-            } else {
-                attempt.error(std::io::Error::other(format!(
-                    "MCP server `{server_name}`: tls_ca_cert_path forbids redirecting to plaintext"
-                )))
-            }
-        }));
-
         if !std::path::Path::new(path).is_absolute() {
             bail!(
                 "MCP server `{}`: TLS CA certificate path must be absolute: `{}`",
@@ -1765,17 +1787,20 @@ async fn handle_sse_event(
     }
 }
 
+/// Resolve an SSE `endpoint` event payload against `sse_url`, confining the
+/// resolved URL strictly to the same `(scheme, host, port)` origin (#12149).
 fn parse_endpoint_from_data(sse_url: &str, data: &str) -> Option<String> {
     if data.starts_with('{') {
         let v: serde_json::Value = serde_json::from_str(data).ok()?;
         let endpoint = v.get("endpoint")?.as_str()?;
         return parse_endpoint_from_data(sse_url, endpoint);
     }
-    if data.starts_with("http://") || data.starts_with("https://") {
-        return Some(data.to_string());
-    }
     let base = reqwest::Url::parse(sse_url).ok()?;
-    base.join(data).ok().map(|u| u.to_string())
+    let resolved = base.join(data).ok()?;
+    if !urls_share_origin(&base, &resolved) {
+        return None;
+    }
+    Some(resolved.to_string())
 }
 
 fn extract_json_from_sse_text(resp_text: &str) -> Cow<'_, str> {
@@ -3349,14 +3374,14 @@ mod tests {
 
     #[test]
     fn parse_endpoint_absolute_http_url_returned_as_is() {
-        let result = parse_endpoint_from_data("http://base/sse", "http://other/messages");
-        assert_eq!(result, Some("http://other/messages".to_string()));
+        let result = parse_endpoint_from_data("http://base/sse", "http://base/messages");
+        assert_eq!(result, Some("http://base/messages".to_string()));
     }
 
     #[test]
     fn parse_endpoint_absolute_https_url_returned_as_is() {
-        let result = parse_endpoint_from_data("https://base/sse", "https://other/messages");
-        assert_eq!(result, Some("https://other/messages".to_string()));
+        let result = parse_endpoint_from_data("https://base/sse", "https://base/messages");
+        assert_eq!(result, Some("https://base/messages".to_string()));
     }
 
     #[test]
@@ -4332,5 +4357,35 @@ Connection: keep-alive\r\n\
         SharedMcpTransportConn::close(transport.as_ref())
             .await
             .expect("close transport");
+    }
+
+    #[test]
+    fn parse_endpoint_confines_sse_endpoint_to_server_origin() {
+        let base = "https://mcp.example.com:8443/sse";
+        assert_eq!(
+            parse_endpoint_from_data(base, "/messages?session=1").as_deref(),
+            Some("https://mcp.example.com:8443/messages?session=1")
+        );
+        assert_eq!(
+            parse_endpoint_from_data(base, "https://mcp.example.com:8443/rpc").as_deref(),
+            Some("https://mcp.example.com:8443/rpc")
+        );
+        // Cross-origin, scheme downgrade, different port, and metadata IP must be rejected (#12149).
+        assert_eq!(
+            parse_endpoint_from_data(base, "http://169.254.169.254/latest/meta-data/"),
+            None
+        );
+        assert_eq!(
+            parse_endpoint_from_data(base, "https://evil.example.com:8443/messages"),
+            None
+        );
+        assert_eq!(
+            parse_endpoint_from_data(base, "http://mcp.example.com:8443/messages"),
+            None
+        );
+        assert_eq!(
+            parse_endpoint_from_data(base, "https://mcp.example.com:9443/messages"),
+            None
+        );
     }
 }
