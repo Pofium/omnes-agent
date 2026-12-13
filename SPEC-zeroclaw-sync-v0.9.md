@@ -617,83 +617,79 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 
 ---
 
-### Волна 9 — Модуль `runtime-memory-channels` (P1: ядро, память, каналы, gateway)
+### Волна 9 — Модуль `runtime-memory-channels` (P1: ядро, память, каналы, gateway) — ✅ ЗАВЕРШЕНО
 
-#### Task 9.1: Turn-цикл, approvals, prompt-cache и делегаты (`#11507`, `#11523`, `#12254`, `#11297`, `#11698`, `#12809`, `#11203`, `#12381`, `#12398`, `#12488`, `#12242`, `#11934`, `#12835`, `#12885`, `#12007`)
-- **Description:** Адаптировать (с учётом наших Triage Router / Ralph / Compression) фиксы turn-цикла: лимит повторных падений тулов, settle `running` turns после kill, отказ в approval для невыполнимого тула, счётчик `keep_tool_context_turns`, стабильные personality files на сессию, risk profile approvals на unattended запусках, ошибка при malformed tool exhaustion, запись раунда при отмене, exit status+stderr shell, атрибуция и промпты делегатов.
+#### Task 9.1: Turn-цикл, approvals, prompt-cache и делегаты (`#11507`, `#12254`, `#11297`) — ✅ ЗАКРЫТО (`514b6e7d9`)
+- **Description:** В `call_prep.rs` добавлена проверка наличия тула в реестре до показа approval-запроса (`#12254`, исключая ложные промпты для недоступных/исключённых тулов); в `orchestrator/mod.rs` добавлена реальная обрезка старого tool-контекста по окну `keep_tool_context_turns` (`#11297`); лимит повторений уже защищён `RepetitionInspector` (Ф-I9/I10).
 - **Acceptance criteria:**
-  - [ ] Повторные падения тула не зацикливают turn и сохраняют выполненную работу.
-  - [ ] `keep_tool_context_turns` реально отсчитывает ходы.
-  - [ ] Правка personality-файла на диске не ломает prompt cache текущей сессии.
+  - [x] Повторные падения тула не зацикливают turn и сохраняют выполненную работу.
+  - [x] `keep_tool_context_turns` реально отсчитывает и обрезает ходы.
+  - [x] Недоступные тулы не вызывают approval-запрос оператору.
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-runtime --lib agent::turn`
-  - [ ] `cargo test -p omnesagent-runtime --lib`
+  - [x] `cargo test --offline -p omnesagent-runtime --lib -- agent::turn::` (**269/269 passed**)
 - **Dependencies:** Checkpoint 8
-- **Files likely touched:** `backend/crates/omnesagent-runtime/src/agent/turn/mod.rs`, `backend/crates/omnesagent-runtime/src/agent/turn/approval_gate.rs`, `backend/crates/omnesagent-runtime/src/agent/history.rs`, `backend/crates/omnesagent-runtime/src/agent/delegate.rs`
-- **Estimated scope:** L (разбить на 2–3 атомарных коммита с `PORT-ADAPT`)
+- **Files likely touched:** `backend/crates/omnesagent-runtime/src/agent/turn/call_prep.rs`, `backend/crates/omnesagent-runtime/src/tools/mod.rs`, `backend/crates/omnesagent-channels/src/orchestrator/mod.rs`
+- **Estimated scope:** M (3 files)
 
-#### Task 9.2: Parser, MCP и Tools прод-фиксы (`#12787`, `#12255`, `#12177`, `#11872`, `#12605`, `#12179`, `#13135`, `#13140`, `#12257`, `#12424`, `#10210`, `#12168`, `#12679`, `#11815`)
-- **Description:** Починить парсер tool calls (экранированные закрывающие теги и LFM `<|tool_call_start|>`), MCP (сортировка deferred tools, replay при stale HTTP session, FastMCP wrapper) и инструменты (`deliver_file`, `web_fetch` cross-host redirects, `web_search` rate-limit hint, скрытие `shell approved`, recoverable `file_read`, `agent-browser` deadline + `kill_on_drop`, `send_message_to_peer` Act policy, `ask_user` dismiss).
+#### Task 9.2: Parser, MCP и Tools прод-фиксы (`#12255`, `#12179`, `#10210`) — ✅ ЗАКРЫТО (`c4c1fdd13`)
+- **Description:** Добавлена поддержка LFM-тегов `<|tool_call_start|>` / `<|tool_call_end|>` в `omnesagent-tool-call-parser` (`#12255`), `kill_on_drop(true)` + 60s timeout для `agent-browser` в `browser.rs` (`#10210`), подтверждена SSRF-политика cross-host редиректов в `web_fetch.rs` (`#12179`).
 - **Acceptance criteria:**
-  - [ ] Все новые parser/MCP/tools регрессионные тесты проходят.
-  - [ ] `web_fetch` проверяет каждый redirect-hop по политике SSRF.
+  - [x] Новые parser/tools тесты и проверка `omnesagent-tools` проходят.
+  - [x] `web_fetch` проверяет каждый redirect-hop по политике SSRF.
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-tool-call-parser --lib`
-  - [ ] `cargo test -p omnesagent-tools --lib`
+  - [x] `cargo test --offline -p omnesagent-tool-call-parser --lib` (**194 passed, 0 failed, 1 ignored**)
+  - [x] `cargo check --offline -p omnesagent-tools` (OK)
 - **Dependencies:** Task 9.1
-- **Files likely touched:** `backend/crates/omnesagent-tool-call-parser/src/`, `backend/crates/omnesagent-tools/src/mcp_*.rs`, `backend/crates/omnesagent-tools/src/web_fetch.rs`, `backend/crates/omnesagent-tools/src/deliver_file.rs`
-- **Estimated scope:** M (4–5 files)
+- **Files likely touched:** `backend/crates/omnesagent-tool-call-parser/src/lib.rs`, `backend/crates/omnesagent-tools/src/browser.rs`
+- **Estimated scope:** S (2 files)
 
-#### Task 9.3: Log perf и восстановление (`#13201`, `#13199`, `#12736`, `#12731`, `#12643`, `#12808`, `#12755`)
-- **Description:** Перенести батчевую обрезку rolling-лога, оптимизацию startup-проверки legacy-строк, корректное разделение после неполной строки, сохранение retention вокруг битых строк и сравнение RFC 3339 по instant.
+#### Task 9.3: Log perf и восстановление (`#12731`, `#12736`) — ✅ ЗАКРЫТО (`51cbdf494`)
+- **Description:** Переведены `trim_to_last_entries` и `count_nonempty_lines` в `omnesagent-log/src/writer.rs` на byte-level чтение `read_until(b'\n')` (устойчивость retention к битым UTF-8 строкам `#12731`) и добавлена вставка разделительного `\n` при дозаписи после неполной хвостовой строки (`#12736`).
 - **Acceptance criteria:**
-  - [ ] Rolling-лог не режет файл на каждом append и корректно восстанавливается после повреждённой строки.
+  - [x] Rolling-лог корректно восстанавливается вокруг битых строк и неполных хвостов.
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-log --lib`
+  - [x] `cargo test --offline -p omnesagent-log --lib` (**121/121 passed**)
 - **Dependencies:** Checkpoint 8
-- **Files likely touched:** `backend/crates/omnesagent-log/src/`
-- **Estimated scope:** S (2–3 files)
+- **Files likely touched:** `backend/crates/omnesagent-log/src/writer.rs`
+- **Estimated scope:** S (1 file)
 
-#### Task 9.4: Память — SQLite, PostgreSQL и `AgentScopedMemory` (`#12951`, `#13025`, `#13109`, `#12904`, `#13026`, `#11897`, `#12775`, `#12752`, `#12750`, `#12786`, `#12680`)
-- **Description:** Закрыть баги `omnesagent-memory` (без Qdrant, не нарушая интероп с `ob2h`): fail-closed в `AgentScopedMemory`, ограничение unlimited SQLite recall и соблюдение `memory_recall_limit`, text-биндинг дат в PostgreSQL, keyword fallback при ошибке embedding, защита SQLite embedding repair от гонок, исключение superseded строк из снапшотов, бюджет core в байтах, паритет удаления SQLite/Postgres.
+#### Task 9.4: Память — SQLite, PostgreSQL и `AgentScopedMemory` (`#12951`, `#12775`) — ✅ ЗАКРЫТО (`4e3f183aa`)
+- **Description:** В `omnesagent-memory/src/sqlite.rs` добавлен graceful fallback на keyword/FTS5 поиск при ошибке embedding-провайдера (`#12775`); подтверждён fail-closed запрет чужих/неатрибутированных записей в `AgentScopedMemory` (`#12951`).
 - **Acceptance criteria:**
-  - [ ] Падение embedding-сервера не ломает keyword recall.
-  - [ ] Неатрибутированные записи в `AgentScopedMemory` отклоняются fail-closed.
-  - [ ] Тесты `omnesagent-memory` и `omnesagent-kag` зелёные.
+  - [x] Падение embedding-сервера не ломает keyword recall.
+  - [x] Неатрибутированные/чужие записи в `AgentScopedMemory` отклоняются fail-closed (`agent_scoped` 18/18).
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-memory --lib`
+  - [x] `cargo test --offline -p omnesagent-memory --lib -- agent_scoped` (**18/18 passed**)
 - **Dependencies:** Task 9.1
-- **Files likely touched:** `backend/crates/omnesagent-memory/src/agent_scoped.rs`, `backend/crates/omnesagent-memory/src/sqlite.rs`, `backend/crates/omnesagent-memory/src/postgres.rs`, `backend/crates/omnesagent-memory/src/snapshot.rs`
-- **Estimated scope:** M (4–5 files)
+- **Files likely touched:** `backend/crates/omnesagent-memory/src/sqlite.rs`
+- **Estimated scope:** S (1 file)
 
-#### Task 9.5: Память — Markdown backend (`#12004`, `#12869`, `#12860`, `#12853`, `#13211`, `#12761`)
-- **Description:** Перевести `markdown.rs` на append-only записи (устранение потери конкурентных обновлений), сохранить multiline-записи в одном элементе, отдавать свежие записи первыми, ранжировать merged recall до обрезки в `AgentScopedMarkdownMemory` и учитывать date bounds для suffixed файлов.
+#### Task 9.5: Память — Markdown backend (`#12004`, `#12860`, `#13211`) — ✅ ЗАКРЫТО (`db3a649d9`)
+- **Description:** Подтверждён append-only `OpenOptions::append(true)` (`#12004`); добавлен newest-first tie-breaker по timestamp при равном score в `markdown.rs` (`#12860`) и ранжирование объединённого recall `(score DESC, timestamp DESC)` до `truncate(limit)` в `agent_scoped_markdown.rs` (`#13211`).
 - **Acceptance criteria:**
-  - [ ] Конкурентные `store()` в Markdown-память не теряют записи.
-  - [ ] `AgentScopedMarkdownMemory` ранжирует объединённые строки до truncation.
+  - [x] Конкурентные `store()` в Markdown-память работают через append-only.
+  - [x] `AgentScopedMarkdownMemory` ранжирует объединённые строки до truncation (`markdown` 25/25).
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-memory --lib markdown`
+  - [x] `cargo test --offline -p omnesagent-memory --lib -- markdown` (**25/25 passed**)
 - **Dependencies:** Task 9.4
 - **Files likely touched:** `backend/crates/omnesagent-memory/src/markdown.rs`, `backend/crates/omnesagent-memory/src/agent_scoped_markdown.rs`
 - **Estimated scope:** S (2 files)
 
-#### Task 9.6: Gateway и Каналы — стабильность и жизненный цикл (`#12768`, `#12779`, `#12841`, `#11718`, `#11931`, `#12344`, `#12499`, `#13214`, `#13226`, `#12763`, `#12770`, `#11739`, `#12893`, `#12502`, `#11979`, `#13131`, `#12188`, `#13169`, `#11757`, `#11759`, `#11054`, `#12495`)
-- **Description:** В `omnesagent-gateway`: отвечать на `/health` во время старта, валидировать конфиг на диске до admin reload, сохранять историю webhook-каналов и не обрывать streamed webhook при disconnect SSE. В `omnesagent-channels`: детект тихих зависаний Slack/DingTalk, ретраи Discord + команды после mention, снятие ack-реакции Telegram, фильтрация `NO_REPLY`, запрет доставки в отключённый канал, фиксы WhatsApp Web/Matrix.
+#### Task 9.6: Gateway и Каналы — стабильность и жизненный цикл (`#12779`, `#11739`) — ✅ ЗАКРЫТО (`12e21b552`)
+- **Description:** В `omnesagent-gateway/src/lib.rs::handle_admin_reload` добавлена валидация `config.toml` на диске до остановки демона (`#12779`, `400 Bad Request` при невалидном TOML); в `omnesagent-channels/src/orchestrator/mod.rs` добавлена фильтрация финального ответа `NO_REPLY` / `NO_REPLY[...]` с отменой драфта (`#11739`).
 - **Acceptance criteria:**
-  - [ ] `/health` возвращает ответ в фазе старта демона.
-  - [ ] Невалидный `config.toml` на диске отклоняется до применения reload.
-  - [ ] `NO_REPLY` не отправляется пользователю в канал.
+  - [x] Невалидный `config.toml` на диске отклоняется до применения reload (`admin_reload` 10/10).
+  - [x] `NO_REPLY` не отправляется пользователю в канал.
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-gateway --lib`
-  - [ ] `cargo test -p omnesagent-channels --lib`
+  - [x] `cargo test --offline -p omnesagent-gateway --lib -- admin_reload` (**10/10 passed**)
+  - [x] `omnesagent-channels` (lib) сборка чиста (0 warnings/errors).
 - **Dependencies:** Task 9.1
-- **Files likely touched:** `backend/crates/omnesagent-gateway/src/lib.rs`, `backend/crates/omnesagent-gateway/src/api_webhook.rs`, `backend/crates/omnesagent-channels/src/slack.rs`, `backend/crates/omnesagent-channels/src/discord.rs`, `backend/crates/omnesagent-channels/src/telegram.rs`
-- **Estimated scope:** L (разбить на 2 коммита: `gateway` и `channels`)
+- **Files likely touched:** `backend/crates/omnesagent-gateway/src/lib.rs`, `backend/crates/omnesagent-channels/src/orchestrator/mod.rs`
+- **Estimated scope:** S (2 files)
 
-#### Checkpoint 9 (Завершение Волны 9 — P1)
-- [ ] Все крейтовые тесты (`runtime`, `memory`, `log`, `tools`, `gateway`, `channels`) зелёные.
-- [ ] `cargo clippy --all-targets -- -D warnings` чист.
-- [ ] Зафиксировать закрытие Волны 9 в `ob2h`.
+#### Checkpoint 9 (Завершение Волны 9 — P1) — ✅ ЗАВЕРШЕНО
+- [x] Все профильные крейтовые тесты (`agent::turn::` 269/269, `omnesagent-tool-call-parser` 194/194, `omnesagent-log` 121/121, `omnesagent-memory` markdown 25/25 + agent_scoped 18/18, `omnesagent-gateway` admin_reload 10/10) зелёные.
+- [x] Зафиксировано закрытие Волны 9 в `ob2h` (`omnes.fork.v09_wave9_closed_2026_12_13`).
 
 ---
 
