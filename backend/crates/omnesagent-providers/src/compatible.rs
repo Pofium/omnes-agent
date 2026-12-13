@@ -1344,6 +1344,9 @@ impl MessageContent {
     /// turn's rolling breakpoint. Empty text is never marked, because the
     /// wire format rejects empty text blocks that carry `cache_control`.
     fn apply_cache_control(&mut self, cache_ttl: CacheTtl) -> bool {
+        let Some(marker) = crate::anthropic::CacheControl::ephemeral_with_ttl(cache_ttl) else {
+            return false;
+        };
         match self {
             MessageContent::Text(text) => {
                 if text.is_empty() {
@@ -1351,9 +1354,7 @@ impl MessageContent {
                 }
                 *self = MessageContent::Parts(vec![MessagePart::Text {
                     text: std::mem::take(text),
-                    cache_control: Some(crate::anthropic::CacheControl::ephemeral_with_ttl(
-                        cache_ttl,
-                    )),
+                    cache_control: Some(marker),
                 }]);
                 true
             }
@@ -1365,9 +1366,7 @@ impl MessageContent {
                     } = part
                         && !text.is_empty()
                     {
-                        *cache_control = Some(crate::anthropic::CacheControl::ephemeral_with_ttl(
-                            cache_ttl,
-                        ));
+                        *cache_control = Some(marker);
                         return true;
                     }
                 }

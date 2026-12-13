@@ -792,6 +792,9 @@ pub enum CacheTtl {
     /// 1-hour cache lifetime; cache writes bill at a premium write rate.
     #[serde(rename = "1h")]
     OneHour,
+    /// Explicitly disable prompt caching (no `cache_control` breakpoints emitted).
+    #[serde(rename = "off")]
+    Off,
 }
 
 /// Named model_provider profile definition.

@@ -1114,6 +1114,9 @@ impl FamilyProviderFactory for AnthropicModelProviderConfig {
         if let Some(cache_ttl) = opts.cache_ttl {
             b = b.cache_ttl(cache_ttl);
         }
+        if let Some(ref effort) = opts.reasoning_effort {
+            b = b.reasoning_effort(Some(effort.clone()));
+        }
         Ok(Box::new(b.build()))
     }
 }
