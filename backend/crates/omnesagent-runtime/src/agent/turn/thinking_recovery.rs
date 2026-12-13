@@ -36,6 +36,7 @@ impl ThinkingRecovery {
     }
 
     /// Number of recovery attempts already consumed in this turn.
+    #[cfg(test)]
     pub fn attempts(&self) -> usize {
         self.attempts
     }

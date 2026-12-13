@@ -467,7 +467,7 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 - **Files likely touched:** `backend/crates/omnesagent-tools/src/web_search*.rs`, `backend/crates/omnesagent-channels/src/*.rs`
 - **Estimated scope:** M (3–5 files)
 
-#### Task 7B.6: Policy hardening — POSIX/bash-грамматика, секретные пути и `allowed_commands` (`#11822`, `#12068`, `#13076`, `#11994`, `#12778`)
+#### Task 7B.6: Policy hardening — POSIX/bash-грамматика, секретные пути и `allowed_commands` (`#11822`, `#12068`, `#13076`, `#11994`, `#12778`) — 🟡 ЧАСТИЧНО (`416df1313`: `#13076` Unix/macOS secret paths в `default_forbidden_paths`, 236/236 `policy::tests::`)
 - **Description:** Обновить анализатор команд и путей в `policy.rs`: разбиение POSIX-команд на subshell/substitution, снятие ложного срабатывания на одиночный `;`/`|`, запрет Unix/macOS secret paths, разбор bash-грамматики и однократный парсинг `allowed_commands`.
 - **Acceptance criteria:**
   - [ ] Инъекции внутри `$(...)`, `` `...` `` и subshell классифицируются корректно.
@@ -504,7 +504,7 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 - **Files likely touched:** `backend/crates/omnesagent-gateway/src/lib.rs`, `backend/crates/omnesagent-gateway/src/api_pairing.rs`, `backend/crates/omnesagent-gateway/src/api_webhook.rs`, `backend/crates/omnesagent-runtime/src/tools/mod.rs`
 - **Estimated scope:** L (разбить при реализации на 2 коммита: отдельно `gateway`, отдельно `runtime`)
 
-#### Task 7B.9: Channels security (`#12795`, `#12065`)
+#### Task 7B.9: Channels security (`#12795`, `#12065`) — 🟡 ЧАСТИЧНО (`#12065` Discord bot approval block закрыт, `cargo check -p omnesagent-channels --features channel-discord --tests` OK)
 - **Description:** Перевести чтение вложений Telegram/QQ на `cap-std` handles, добавить allowlist-проверку для Slack `block_actions` и запретить allowlisted Discord-ботам подтверждать tool approvals.
 - **Acceptance criteria:**
   - [ ] Сообщения от Discord-ботов (даже из allowlist) не могут подтвердить approval.
