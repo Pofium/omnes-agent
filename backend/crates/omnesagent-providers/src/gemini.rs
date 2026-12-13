@@ -37,6 +37,8 @@ pub struct GeminiModelProvider {
     /// from `GeminiModelProviderConfig.oauth_client_id` / `oauth_client_secret`.
     oauth_client_id: Option<String>,
     oauth_client_secret: Option<String>,
+    max_tokens: u32,
+    timeout_secs: u64,
 }
 
 /// Mutable OAuth token state — supports runtime refresh for long-lived processes.
@@ -551,6 +553,8 @@ pub struct GeminiBuilder {
     oauth_project_seed: Option<String>,
     oauth_client_id: Option<String>,
     oauth_client_secret: Option<String>,
+    max_tokens: Option<u32>,
+    timeout_secs: Option<u64>,
 }
 
 impl GeminiBuilder {
@@ -592,6 +596,22 @@ impl GeminiBuilder {
     ) -> Self {
         self.oauth_client_id = client_id;
         self.oauth_client_secret = client_secret;
+        self
+    }
+
+    /// Override the maximum output tokens (`generationConfig.maxOutputTokens`).
+    pub fn max_tokens(mut self, max_tokens: u32) -> Self {
+        if max_tokens > 0 {
+            self.max_tokens = Some(max_tokens);
+        }
+        self
+    }
+
+    /// Override the HTTP request timeout in seconds.
+    pub fn timeout_secs(mut self, timeout_secs: u64) -> Self {
+        if timeout_secs > 0 {
+            self.timeout_secs = Some(timeout_secs);
+        }
         self
     }
 
@@ -660,6 +680,10 @@ impl GeminiBuilder {
             auth_profile_override: self.profile_override,
             oauth_client_id: self.oauth_client_id,
             oauth_client_secret: self.oauth_client_secret,
+            max_tokens: self.max_tokens.unwrap_or(8192),
+            timeout_secs: self
+                .timeout_secs
+                .unwrap_or(omnesagent_api::model_provider::BASELINE_TIMEOUT_SECS),
         }
     }
 }
@@ -684,6 +708,8 @@ impl GeminiModelProvider {
             oauth_project_seed: None,
             oauth_client_id: None,
             oauth_client_secret: None,
+            max_tokens: None,
+            timeout_secs: None,
         }
     }
 
@@ -932,7 +958,7 @@ impl GeminiModelProvider {
     fn http_client(&self) -> Client {
         omnesagent_config::schema::build_runtime_proxy_client_with_timeouts(
             "model_provider.gemini",
-            120,
+            self.timeout_secs,
             10,
         )
     }
@@ -1265,7 +1291,7 @@ impl GeminiModelProvider {
             system_instruction,
             generation_config: GenerationConfig {
                 temperature,
-                max_output_tokens: 8192,
+                max_output_tokens: self.max_tokens,
             },
         };
 
@@ -1650,7 +1676,20 @@ mod tests {
             auth_profile_override: None,
             oauth_client_id: None,
             oauth_client_secret: None,
+            max_tokens: 8192,
+            timeout_secs: 120,
         }
+    }
+
+    #[test]
+    fn builder_honors_custom_max_tokens_and_timeout() {
+        let p = GeminiModelProvider::builder("test")
+            .api_key(Some("k"))
+            .max_tokens(16_384)
+            .timeout_secs(45)
+            .build();
+        assert_eq!(p.max_tokens, 16_384);
+        assert_eq!(p.timeout_secs, 45);
     }
 
     #[test]
@@ -2570,6 +2609,8 @@ mod tests {
             auth_profile_override: None,
             oauth_client_id: None,
             oauth_client_secret: None,
+            max_tokens: 8192,
+            timeout_secs: 120,
         };
 
         let result = model_provider.warmup().await;

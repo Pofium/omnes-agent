@@ -13,8 +13,10 @@ pub struct TelnyxModelProvider {
     alias: String,
     /// Telnyx API key
     api_key: Option<String>,
-    /// HTTP client for API requests
-    client: Client,
+    /// Optional positive max_tokens override.
+    max_tokens: Option<u32>,
+    /// HTTP request timeout in seconds.
+    timeout_secs: u64,
 }
 
 /// Typed builder for [`TelnyxModelProvider`].
@@ -25,6 +27,8 @@ pub struct TelnyxModelProvider {
 pub struct TelnyxBuilder {
     alias: String,
     api_key: Option<String>,
+    max_tokens: Option<u32>,
+    timeout_secs: Option<u64>,
 }
 
 impl TelnyxBuilder {
@@ -35,15 +39,30 @@ impl TelnyxBuilder {
         self
     }
 
+    /// Set a positive `max_tokens` limit for Telnyx chat requests.
+    pub fn max_tokens(mut self, max_tokens: u32) -> Self {
+        if max_tokens > 0 {
+            self.max_tokens = Some(max_tokens);
+        }
+        self
+    }
+
+    /// Override the HTTP request timeout in seconds.
+    pub fn timeout_secs(mut self, timeout_secs: u64) -> Self {
+        if timeout_secs > 0 {
+            self.timeout_secs = Some(timeout_secs);
+        }
+        self
+    }
+
     pub fn build(self) -> TelnyxModelProvider {
         TelnyxModelProvider {
             alias: self.alias,
             api_key: resolve_telnyx_api_key(self.api_key.as_deref()),
-            client: Client::builder()
-                .timeout(std::time::Duration::from_secs(120))
-                .connect_timeout(std::time::Duration::from_secs(10))
-                .build()
-                .unwrap_or_else(|_| Client::new()),
+            max_tokens: self.max_tokens,
+            timeout_secs: self
+                .timeout_secs
+                .unwrap_or(omnesagent_api::model_provider::BASELINE_TIMEOUT_SECS),
         }
     }
 }
@@ -55,7 +74,17 @@ impl TelnyxModelProvider {
         TelnyxBuilder {
             alias: alias.to_string(),
             api_key: None,
+            max_tokens: None,
+            timeout_secs: None,
         }
+    }
+
+    fn http_client(&self) -> Client {
+        omnesagent_config::schema::build_runtime_proxy_client_with_timeouts(
+            "model_provider.telnyx",
+            self.timeout_secs,
+            10,
+        )
     }
 
     /// List available models from Telnyx AI.
@@ -73,7 +102,7 @@ impl TelnyxModelProvider {
         })?;
 
         let response = self
-            .client
+            .http_client()
             .get(format!("{}/models", BASE_URL))
             .header("Authorization", format!("Bearer {}", api_key))
             .send()
@@ -119,6 +148,8 @@ struct ChatRequest {
     messages: Vec<Message>,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u32>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -188,10 +219,11 @@ impl ModelProvider for TelnyxModelProvider {
             model: model.to_string(),
             messages,
             temperature,
+            max_tokens: self.max_tokens,
         };
 
         let response = self
-            .client
+            .http_client()
             .post(self.chat_url())
             .header("Authorization", format!("Bearer {}", api_key))
             .header("Content-Type", "application/json")
@@ -255,10 +287,11 @@ impl ModelProvider for TelnyxModelProvider {
             model: model.to_string(),
             messages: api_messages,
             temperature,
+            max_tokens: self.max_tokens,
         };
 
         let response = self
-            .client
+            .http_client()
             .post(self.chat_url())
             .header("Authorization", format!("Bearer {}", api_key))
             .header("Content-Type", "application/json")
@@ -293,7 +326,11 @@ impl ModelProvider for TelnyxModelProvider {
 
     async fn warmup(&self) -> anyhow::Result<()> {
         // Pre-warm the connection pool
-        let _ = self.client.get(format!("{}/models", BASE_URL)).send().await;
+        let _ = self
+            .http_client()
+            .get(format!("{}/models", BASE_URL))
+            .send()
+            .await;
         Ok(())
     }
 }
@@ -398,6 +435,7 @@ mod tests {
                 },
             ],
             temperature: Some(0.7),
+            max_tokens: Some(1024),
         };
 
         let json = serde_json::to_string(&req).unwrap();

@@ -1241,8 +1241,11 @@ impl OpenAiCompatibleModelProvider {
             || id.starts_with("o4-")
             || (id.starts_with("gpt-5") && !is_gpt5_chat_latest);
         let is_likely_codex_supported = id.contains("codex") && id.starts_with("gpt-");
+        let is_minimax_reasoning =
+            id.starts_with("minimax-m4") || id.starts_with("minimax-m2");
 
-        (is_openai_reasoning_model || is_likely_codex_supported).then(|| effort.clone())
+        (is_openai_reasoning_model || is_likely_codex_supported || is_minimax_reasoning)
+            .then(|| effort.clone())
     }
 
     async fn resolve_credential(&self) -> anyhow::Result<Option<String>> {

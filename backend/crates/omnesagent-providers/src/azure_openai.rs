@@ -22,6 +22,8 @@ pub struct AzureOpenAiModelProvider {
     /// Operator-configured reasoning effort (minimal/low/medium/high).
     /// Sent only to models that accept it (GPT-5.x / o-series).
     reasoning_effort: Option<String>,
+    max_tokens: Option<u32>,
+    timeout_secs: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -91,10 +93,17 @@ struct NativeChatRequest {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum AzureContent {
+    Text(String),
+    Parts(Vec<serde_json::Value>),
+}
+
+#[derive(Debug, Serialize)]
 struct NativeMessage {
     role: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    content: Option<String>,
+    content: Option<AzureContent>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_call_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -210,6 +219,8 @@ pub struct AzureOpenAiBuilder {
     credential: Option<String>,
     api_version: Option<String>,
     reasoning_effort: Option<String>,
+    max_tokens: Option<u32>,
+    timeout_secs: Option<u64>,
 }
 
 impl AzureOpenAiBuilder {
@@ -251,6 +262,22 @@ impl AzureOpenAiBuilder {
         self
     }
 
+    /// Optional positive `max_completion_tokens` limit.
+    pub fn max_tokens(mut self, max_tokens: u32) -> Self {
+        if max_tokens > 0 {
+            self.max_tokens = Some(max_tokens);
+        }
+        self
+    }
+
+    /// Override the HTTP request timeout in seconds.
+    pub fn timeout_secs(mut self, timeout_secs: u64) -> Self {
+        if timeout_secs > 0 {
+            self.timeout_secs = Some(timeout_secs);
+        }
+        self
+    }
+
     /// # Panics
     /// Panics if [`Self::resource_name`] or [`Self::deployment_name`]
     /// was not called — Azure needs both to construct the deployment
@@ -277,6 +304,10 @@ impl AzureOpenAiBuilder {
             api_version: version,
             base_url,
             reasoning_effort: self.reasoning_effort,
+            max_tokens: self.max_tokens,
+            timeout_secs: self
+                .timeout_secs
+                .unwrap_or(omnesagent_api::model_provider::BASELINE_TIMEOUT_SECS),
         }
     }
 }
@@ -293,6 +324,8 @@ impl AzureOpenAiModelProvider {
             credential: None,
             api_version: None,
             reasoning_effort: None,
+            max_tokens: None,
+            timeout_secs: None,
         }
     }
     fn chat_completions_url(&self) -> String {
@@ -432,7 +465,7 @@ impl AzureOpenAiModelProvider {
                         .map(ToString::to_string);
                     return NativeMessage {
                         role: "assistant".to_string(),
-                        content,
+                        content: content.map(AzureContent::Text),
                         tool_call_id: None,
                         tool_calls: Some(tool_calls),
                         reasoning_content,
@@ -452,16 +485,48 @@ impl AzureOpenAiModelProvider {
                         .map(ToString::to_string);
                     return NativeMessage {
                         role: "tool".to_string(),
-                        content,
+                        content: content.map(AzureContent::Text),
                         tool_call_id,
                         tool_calls: None,
                         reasoning_content: None,
                     };
                 }
 
+                // Convert user image markers into OpenAI/Azure multimodal content parts (#12874).
+                if m.role == "user" {
+                    let (cleaned_text, image_refs) =
+                        crate::multimodal::parse_image_markers(&m.content);
+                    let valid_images: Vec<String> = image_refs
+                        .into_iter()
+                        .filter(|r| r.starts_with("data:image/") || r.starts_with("https://"))
+                        .collect();
+                    if !valid_images.is_empty() {
+                        let mut parts = Vec::with_capacity(valid_images.len() + 1);
+                        if !cleaned_text.trim().is_empty() {
+                            parts.push(serde_json::json!({
+                                "type": "text",
+                                "text": cleaned_text,
+                            }));
+                        }
+                        for url in valid_images {
+                            parts.push(serde_json::json!({
+                                "type": "image_url",
+                                "image_url": { "url": url },
+                            }));
+                        }
+                        return NativeMessage {
+                            role: m.role.clone(),
+                            content: Some(AzureContent::Parts(parts)),
+                            tool_call_id: None,
+                            tool_calls: None,
+                            reasoning_content: None,
+                        };
+                    }
+                }
+
                 NativeMessage {
                     role: m.role.clone(),
-                    content: Some(m.content.clone()),
+                    content: Some(AzureContent::Text(m.content.clone())),
                     tool_call_id: None,
                     tool_calls: None,
                     reasoning_content: None,
@@ -496,7 +561,7 @@ impl AzureOpenAiModelProvider {
     fn http_client(&self) -> Client {
         omnesagent_config::schema::build_runtime_proxy_client_with_timeouts(
             "model_provider.azure_openai",
-            120,
+            self.timeout_secs,
             10,
         )
     }
@@ -577,7 +642,7 @@ impl ModelProvider for AzureOpenAiModelProvider {
             messages,
             temperature,
             reasoning_effort: self.reasoning_effort_for_model(model),
-            max_completion_tokens: None,
+            max_completion_tokens: self.max_tokens,
         };
 
         let response = self
@@ -642,7 +707,7 @@ impl ModelProvider for AzureOpenAiModelProvider {
                 .and_then(|t| (!t.is_empty()).then(|| "auto".to_string())),
             tools,
             reasoning_effort: self.reasoning_effort_for_model(model),
-            max_completion_tokens: None,
+            max_completion_tokens: self.max_tokens,
         };
 
         let response = self
@@ -716,7 +781,7 @@ impl ModelProvider for AzureOpenAiModelProvider {
                 .and_then(|t| (!t.is_empty()).then(|| "auto".to_string())),
             tools: native_tools,
             reasoning_effort: self.reasoning_effort_for_model(model),
-            max_completion_tokens: None,
+            max_completion_tokens: self.max_tokens,
         };
 
         let response = self

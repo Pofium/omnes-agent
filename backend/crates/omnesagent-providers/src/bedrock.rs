@@ -210,6 +210,16 @@ impl AwsCredentials {
 
     /// Fetch credentials from EC2 IMDSv2 instance metadata service.
     async fn from_imds() -> anyhow::Result<Self> {
+        if std::env::var("AWS_EC2_METADATA_DISABLED")
+            .ok()
+            .is_some_and(|v| {
+                let v = v.trim();
+                v.eq_ignore_ascii_case("true") || v == "1"
+            })
+        {
+            anyhow::bail!("AWS EC2 instance metadata disabled via AWS_EC2_METADATA_DISABLED");
+        }
+
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(3))
             .build()?;

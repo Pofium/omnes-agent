@@ -124,7 +124,7 @@ pub async fn maybe_run_skill_review(
                         model_provider: provider,
                         provider_name,
                         model: model_name,
-                        temperature: Some(0.3),
+                        temperature: None,
                     },
                     crate::agent::loop_::ResolvedIo {
                         tools_registry: &tools,

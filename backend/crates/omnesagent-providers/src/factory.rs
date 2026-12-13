@@ -1267,17 +1267,21 @@ impl FamilyProviderFactory for GeminiModelProviderConfig {
             )
         });
         let auth_service = crate::auth::AuthService::new(&state_dir, opts.secrets_encrypt);
-        Ok(Box::new(
-            crate::gemini::GeminiModelProvider::builder(alias)
-                .api_key(key)
-                .managed_auth(auth_service, opts.auth_profile_override.clone())
-                .oauth_project_seed(self.oauth_project.clone())
-                .oauth_client(
-                    self.oauth_client_id.clone(),
-                    self.oauth_client_secret.clone(),
-                )
-                .build(),
-        ))
+        let mut builder = crate::gemini::GeminiModelProvider::builder(alias)
+            .api_key(key)
+            .managed_auth(auth_service, opts.auth_profile_override.clone())
+            .oauth_project_seed(self.oauth_project.clone())
+            .oauth_client(
+                self.oauth_client_id.clone(),
+                self.oauth_client_secret.clone(),
+            );
+        if let Some(mt) = opts.provider_max_tokens {
+            builder = builder.max_tokens(mt);
+        }
+        if let Some(ts) = opts.provider_timeout_secs {
+            builder = builder.timeout_secs(ts);
+        }
+        Ok(Box::new(builder.build()))
     }
 
     fn fallback_auth_ready(&self, key: Option<&str>, _opts: &ModelProviderRuntimeOptions) -> bool {
@@ -1293,13 +1297,16 @@ impl FamilyProviderFactory for TelnyxModelProviderConfig {
         alias: &str,
         key: Option<&str>,
         _api_url: Option<&str>,
-        _opts: &ModelProviderRuntimeOptions,
+        opts: &ModelProviderRuntimeOptions,
     ) -> Result<Box<dyn ModelProvider>> {
-        Ok(Box::new(
-            crate::telnyx::TelnyxModelProvider::builder(alias)
-                .api_key(key)
-                .build(),
-        ))
+        let mut builder = crate::telnyx::TelnyxModelProvider::builder(alias).api_key(key);
+        if let Some(mt) = opts.provider_max_tokens {
+            builder = builder.max_tokens(mt);
+        }
+        if let Some(ts) = opts.provider_timeout_secs {
+            builder = builder.timeout_secs(ts);
+        }
+        Ok(Box::new(builder.build()))
     }
 }
 
@@ -1351,15 +1358,19 @@ impl FamilyProviderFactory for AzureModelProviderConfig {
             )
         })?;
         let api_version = self.api_version.as_deref();
-        Ok(Box::new(
-            crate::azure_openai::AzureOpenAiModelProvider::builder(alias)
-                .resource_name(resource)
-                .deployment_name(deployment)
-                .credential(key)
-                .api_version(api_version)
-                .reasoning_effort(opts.reasoning_effort.clone())
-                .build(),
-        ))
+        let mut builder = crate::azure_openai::AzureOpenAiModelProvider::builder(alias)
+            .resource_name(resource)
+            .deployment_name(deployment)
+            .credential(key)
+            .api_version(api_version)
+            .reasoning_effort(opts.reasoning_effort.clone());
+        if let Some(mt) = opts.provider_max_tokens {
+            builder = builder.max_tokens(mt);
+        }
+        if let Some(ts) = opts.provider_timeout_secs {
+            builder = builder.timeout_secs(ts);
+        }
+        Ok(Box::new(builder.build()))
     }
 }
 
