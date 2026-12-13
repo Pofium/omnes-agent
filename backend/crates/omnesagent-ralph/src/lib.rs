@@ -6,6 +6,7 @@
 pub mod approval;
 pub mod ast;
 pub mod bridge;
+pub mod checks;
 pub mod constraints;
 pub mod debt;
 pub mod events;
