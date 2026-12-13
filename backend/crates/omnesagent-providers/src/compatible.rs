@@ -2409,7 +2409,28 @@ fn sse_bytes_to_events_for_contract(
 
                             if let Some(deltas) = choice.delta.tool_calls.as_ref() {
                                 for delta in deltas {
-                                    let index = delta.index.unwrap_or(tool_calls.len());
+                                    // Preserve streaming tool arguments when a provider omits `index`
+                                    // on continuation chunks (#12110): only start a new slot when an
+                                    // explicit `id` or `function.name` is present (or no slot exists).
+                                    let index = match delta.index {
+                                        Some(idx) => idx,
+                                        None => {
+                                            let starts_new = delta
+                                                .id
+                                                .as_deref()
+                                                .is_some_and(|id| !id.is_empty())
+                                                || delta
+                                                    .function
+                                                    .as_ref()
+                                                    .and_then(|f| f.name.as_deref())
+                                                    .is_some_and(|name| !name.is_empty());
+                                            if tool_calls.is_empty() || starts_new {
+                                                tool_calls.len()
+                                            } else {
+                                                tool_calls.len() - 1
+                                            }
+                                        }
+                                    };
                                     if index >= tool_calls.len() {
                                         tool_calls.resize_with(index + 1, Default::default);
                                     }
@@ -2456,6 +2477,13 @@ fn sse_bytes_to_events_for_contract(
                     return;
                 }
             }
+        }
+
+        // Accept a complete `data: [DONE]` sentinel at EOF without a trailing newline (#12277).
+        if !saw_completion
+            && buffer.trim().strip_prefix("data:").map(str::trim) == Some("[DONE]")
+        {
+            saw_completion = true;
         }
 
         if !emitted_tool_calls {
