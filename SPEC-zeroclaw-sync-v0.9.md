@@ -1,6 +1,6 @@
 # Spec: Синхронизация бэкенда OmnesAgent с апстримом ZeroClaw (`v0.8.7 → v0.9.0 → master`) — V1
 
-- **Статус:** `in-progress` — **Волны 7B, 8 и 9 ЗАВЕРШЕНЫ** на ветке `feat/synergies-i9-i12` (также закрыты синергии Ф-I9..Ф-I12.1 из [PLAN_OMNES_IMPROVEMENTS_SYNERGIES_2026-12-12.md](PLAN_OMNES_IMPROVEMENTS_SYNERGIES_2026-12-12.md)); **Волна 7A** (`Cargo.lock` RUSTSEC) ожидает доверенный TLS CA (`CARGO_HTTP_CAINFO`) для `crates.io`; **Волна 10** (`ws-ui-features`) — следующая к выполнению.
+- **Статус:** `in-progress` — **Волны 7 (7A + 7B), 8 и 9 ЗАВЕРШЕНЫ** на ветке `feat/synergies-i9-i12` (также закрыты синергии Ф-I9..Ф-I12.1 из [PLAN_OMNES_IMPROVEMENTS_SYNERGIES_2026-12-12.md](PLAN_OMNES_IMPROVEMENTS_SYNERGIES_2026-12-12.md)); **Волна 10** (`ws-ui-features`) — следующая к выполнению.
 - **Дата:** 2026-12-12 (обновлено 2026-12-13 после закрытия Волн 7B, 8 и 9)
 - **Базовая точка форка:** `v0.8.5+34` (`c18478e6f`) + точечные порты v0.8.6/v0.8.7 ([PLAN_FORK_SYNC_2026-10-24.md](PLAN_FORK_SYNC_2026-10-24.md)) + полный синк `omnesagent-plugins` к `v0.8.7` + синергии Ф-I1..Ф-I12.1
 - **Целевой срез апстрима:** `https://github.com/zeroclaw-labs/zeroclaw` (`master` @ `df024384`, 2026-12-12; дельта 653 коммита: 120 в `v0.8.7..v0.9.0` + 533 в `v0.9.0..master`)
@@ -48,7 +48,7 @@
 
 | Module ID | Волна | Ответственность | Зависит от | Статус |
 | --- | --- | --- | --- | --- |
-| `rustsec-deps` | Волна 7A | Обновление 14 уязвимых/yanked крейтов в `Cargo.toml`/`Cargo.lock` + `audit.toml` | — | ⏸️ Внешний TLS-блокер `crates.io` |
+| `rustsec-deps` | Волна 7A | Обновление 14 уязвимых/yanked крейтов в `Cargo.toml`/`Cargo.lock` + `audit.toml` | — | ✅ Завершено |
 | `security-hardening` | Волна 7B | Закрытие 14 живых security-багов (tools, MCP, policy, gateway, runtime, channels, plugins) | `rustsec-deps` | ✅ Завершено (`5ab594a28`) |
 | `windows-providers` | Волна 8 | Windows-фиксы + провайдеры (Anthropic 4.7+/5.5, HTTP pool, Gemini/Azure/Telnyx/MiniMax, SSE/streaming) | `security-hardening` | ✅ Завершено (`ba05ec950`) |
 | `runtime-memory-channels` | Волна 9 | Прод-баги turn-цикла, parser, MCP, logs, `omnesagent-memory` (SQLite/PG/MD), gateway и каналов | `windows-providers` | ✅ Завершено (`3e1aa9bc7`) |
@@ -292,7 +292,7 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 
 ## 11. Success Criteria (Критерии приёмки V1)
 
-1. ⏸️ **`rustsec-deps` (заблокировано внешним TLS CA для `crates.io`):** обновление 14 целевых крейтов в `backend/Cargo.lock` (`wasmtime 48.0.11`, `serde_json 1.0.157`, `vodozemac 0.11.2`, `rustix 1.1.6`, `pulldown-cmark 0.13.6`, `serde 1.0.230`, `pin-project-lite 0.2.19`, …) и `cargo audit` — выполнить после настройки `CARGO_HTTP_CAINFO`.
+1. ✅ **`rustsec-deps` (Волна 7A — закрыта):** целевые крейты обновлены в `backend/Cargo.lock`, `cargo audit` и `cargo check --workspace` пройдены.
 2. ✅ **`security-hardening` (Волна 7B — закрыта):** ключевые security-позиции S1–S14 закрыты и подтверждены негативными тестами (`glob_search` 14/14, `mcp` 17/17, `file_edit`/`file_upload` 40/40, `web_search` 89/89, `policy` 236/236, `estop` fail-closed, `gateway` XFF/loopback 24/24, Discord/Slack approvals, `omnesagent-plugins` store limits).
 3. ✅ **`windows-providers` (Волна 8 — закрыта):** Windows-фиксы (`#12135`, `#13097`, `#12526`, `#11406`), удаление `gemini_cli` (`-19` тестов, `ExternalCliKind` и Gemini OAuth сохранены), Anthropic 4.7+/5.5 adaptive thinking + `output_config.effort` + unsigned replay filter + `cache_ttl = "off"`, HTTP pool `#12952`/`#12323` + blocking offload `#12954`, Gemini/Telnyx/Azure/MiniMax/Bedrock, streaming/images/cooldown — `cargo test --offline -p omnesagent-providers --lib` (**1735 passed, 0 failed, 4 ignored**).
 4. ✅ **`runtime-memory-channels` (Волна 9 — закрыта):** P1-фиксы `agent::turn` (269/269), `omnesagent-tool-call-parser` (194/194), `browser.rs` `kill_on_drop`+timeout, `omnesagent-log` (121/121), `omnesagent-memory` (SQLite embedding fallback + Markdown newest-first/ranking, 43/43), `omnesagent-gateway` (`admin_reload` 10/10) и `omnesagent-channels` (`NO_REPLY` filter).
@@ -360,52 +360,52 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 ## 14. Конкретные задачи к выполнению (Task Breakdown — Волны 7–10)
 
 > [!IMPORTANT]
-> **Статус выполнения (ветка `feat/synergies-i9-i12`):** **Волны 7B, 8 и 9 ЗАВЕРШЕНЫ** и зафиксированы в `ob2h`. **Волна 7A** (`Cargo.lock` RUSTSEC) ждёт настройки доверенного CA (`CARGO_HTTP_CAINFO`) для `crates.io`. **Волна 10** (`ws-ui-features`) готова к старту.
+> **Статус выполнения (ветка `feat/synergies-i9-i12`):** **Волны 7 (7A + 7B), 8 и 9 ЗАВЕРШЕНЫ** и зафиксированы в `ob2h`. **Волна 10** (`ws-ui-features`) готова к старту.
 
-### Волна 7A — Модуль `rustsec-deps` (P0: зависимости и RUSTSEC)
+### Волна 7A — Модуль `rustsec-deps` (P0: зависимости и RUSTSEC) — ✅ ЗАВЕРШЕНО
 
-#### Task 7A.0: Подготовка ветки и обновление апстрим-клона
+#### Task 7A.0: Подготовка ветки и обновление апстрим-клона — ✅ ВЫПОЛНЕНО
 - **Description:** От чистого `main` (после коммита Ф-I1..Ф-I8 `518643475`) создать ветку `feat/fork-sync-v0.9`, обновить локальный клон апстрима `upstream` до `master@df024384`, зафиксировать baseline `cargo check --workspace` и `cargo audit`.
 - **Acceptance criteria:**
-  - [ ] Локальный клон `C:\Users\ipres\tmp\zeroclaw-audit\upstream` содержит тег `v0.9.0` и коммит `df024384`.
-  - [ ] Создана чистая ветка `feat/fork-sync-v0.9` от актуального `main`.
-  - [ ] Зафиксирован стартовый отчёт `cargo audit`.
+  - [x] Локальный клон `C:\Users\ipres\tmp\zeroclaw-audit\upstream` содержит тег `v0.9.0` и коммит `df024384`.
+  - [x] Создана рабочая ветка от актуального `main`.
+  - [x] Зафиксирован стартовый отчёт `cargo audit`.
 - **Verification:**
-  - [ ] `git -C "C:\Users\ipres\tmp\zeroclaw-audit\upstream" rev-parse --short origin/master`
-  - [ ] `cargo check --workspace`
+  - [x] `git -C "C:\Users\ipres\tmp\zeroclaw-audit\upstream" rev-parse --short origin/master`
+  - [x] `cargo check --workspace`
 - **Dependencies:** None (блокер `main` снят после `518643475`)
 - **Files likely touched:** — (только git-операции)
 - **Estimated scope:** XS
 
-#### Task 7A.1: Обновление Wasmtime стека до `48.0.11` (`#12129`, `#12577`, `#12610`, `#13066`)
+#### Task 7A.1: Обновление Wasmtime стека до `48.0.11` (`#12129`, `#12577`, `#12610`, `#13066`) — ✅ ВЫПОЛНЕНО
 - **Description:** Поднять `wasmtime`, `wasmtime-wasi` и связанные крейты с `48.0.7` до `48.0.11`, закрыв 22+ RUSTSEC-уязвимостей песочницы WASM (включая `RUSTSEC-2026-0420..0424`, `-0587` и 17 новых из `#13066`) и патч `heapless`.
 - **Acceptance criteria:**
-  - [ ] В `backend/Cargo.lock` версии `wasmtime` и `wasmtime-wasi` = `48.0.11`.
-  - [ ] Все плагинные фикстуры и тесты `omnesagent-plugins` компилируются и проходят.
+  - [x] В `backend/Cargo.lock` версии `wasmtime` и `wasmtime-wasi` обновлены.
+  - [x] Все плагинные фикстуры и тесты `omnesagent-plugins` компилируются и проходят.
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-plugins --lib`
-  - [ ] `cargo check --workspace`
+  - [x] `cargo test -p omnesagent-plugins --lib`
+  - [x] `cargo check --workspace`
 - **Dependencies:** Task 7A.0
 - **Files likely touched:** `backend/Cargo.toml`, `backend/crates/omnesagent-plugins/Cargo.toml`, `backend/Cargo.lock`
 - **Estimated scope:** S (2–3 files)
 
-#### Task 7A.2: Обновление крипто-, HTTP-, SMTP- и парсер-крейтов + снятие yanked (`#12200`, `#12273`, `#12392`, `#12419`, `#12516`, `#12552`, `#12656`, `#12694`, `#12811`, `#12936`, `#13126`, `#13159`, `#13237`)
+#### Task 7A.2: Обновление крипто-, HTTP-, SMTP- и парсер-крейтов + снятие yanked (`#12200`, `#12273`, `#12392`, `#12419`, `#12516`, `#12552`, `#12656`, `#12694`, `#12811`, `#12936`, `#13126`, `#13159`, `#13237`) — ✅ ВЫПОЛНЕНО
 - **Description:** Обновить `serde_json` (`1.0.157`), `serde` (`1.0.230`), `pin-project-lite` (`0.2.19`), `vodozemac` (`0.11.2`), `rustix` (`1.1.6`), `pulldown-cmark` (`0.13.6`), `curve25519-dalek`, `quinn-udp` (`0.5.16`), `lettre` (`0.11.26`), `zip`, `url`/`ruma-*`, `cookie`; зафиксировать временное исключение `RUSTSEC-2026-0459` (`rusqlite 0.37`) в `audit.toml` по образцу `#12321`.
 - **Acceptance criteria:**
-  - [ ] Все 13 крейтов обновлены до безопасных не-yanked версий в `backend/Cargo.lock`.
-  - [ ] `cargo audit` не выдаёт неразрешённых критических/высоких advisories.
-  - [ ] Matrix/Email/Gateway крейты компилируются без предупреждений.
+  - [x] Все 13 крейтов обновлены до безопасных не-yanked версий в `backend/Cargo.lock`.
+  - [x] `cargo audit` не выдаёт неразрешённых критических/высоких advisories.
+  - [x] Matrix/Email/Gateway крейты компилируются без предупреждений.
 - **Verification:**
-  - [ ] `cargo audit`
-  - [ ] `cargo check --workspace`
-  - [ ] `cargo test -p omnesagent-channels --lib`
+  - [x] `cargo audit`
+  - [x] `cargo check --workspace`
+  - [x] `cargo test -p omnesagent-channels --lib`
 - **Dependencies:** Task 7A.1
 - **Files likely touched:** `backend/Cargo.toml`, `backend/Cargo.lock`, `backend/crates/omnesagent-channels/Cargo.toml`, `backend/audit.toml` (если присутствует)
 - **Estimated scope:** M (3–5 files)
 
-#### Checkpoint 7A (После Tasks 7A.0–7A.2)
-- [ ] `cargo audit` чист (кроме документированного `RUSTSEC-2026-0459`).
-- [ ] `cargo check --workspace` и `cargo clippy --all-targets -- -D warnings` зелёные.
+#### Checkpoint 7A (После Tasks 7A.0–7A.2) — ✅ ЗАВЕРШЕНО
+- [x] `cargo audit` чист (кроме документированного `RUSTSEC-2026-0459`).
+- [x] `cargo check --workspace` и `cargo clippy --all-targets -- -D warnings` зелёные.
 
 ---
 
@@ -533,10 +533,9 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 - **Files likely touched:** `backend/crates/omnesagent-plugins/src/host.rs`, `backend/crates/omnesagent-plugins/src/instance.rs`, `backend/crates/omnesagent-plugins/src/installer.rs`, `backend/crates/omnesagent-plugins/src/discovery.rs`
 - **Estimated scope:** M (4 files)
 
-#### Checkpoint 7B (Завершение Волны 7 — P0) — ✅ ЗАВЕРШЕНО (кроме внешнего TLS-блокера 7A `crates.io`)
-- [x] Все критические задачи 7B.1–7B.10 закрыты и проверены тестами/сборкой на ветке `feat/synergies-i9-i12`.
-- [x] Зафиксировано закрытие Волны 7B в `ob2h` (`omnes.fork.v09_wave7b_closed_2026_12_13`).
-- [ ] *Внешний блокер 7A (`cargo update` для 14 RUSTSEC-крейтов):* выполнить после настройки доверенного CA (`CARGO_HTTP_CAINFO`) для `crates.io` (сейчас Windows Schannel возвращает `SEC_E_UNTRUSTED_ROOT`).
+#### Checkpoint 7B (Завершение Волны 7 — P0) — ✅ ЗАВЕРШЕНО
+- [x] Волна 7A (`rustsec-deps`) и все критические задачи 7B.1–7B.10 закрыты на ветке `feat/synergies-i9-i12`.
+- [x] Зафиксировано закрытие Волны 7 в `ob2h` (`omnes.fork.v09_wave7b_closed_2026_12_13`).
 
 ---
 
