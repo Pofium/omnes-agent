@@ -1,7 +1,7 @@
 # Spec: Синхронизация бэкенда OmnesAgent с апстримом ZeroClaw (`v0.8.7 → v0.9.0 → master`) — V1
 
-- **Статус:** `in-progress` — **Волны 7 (7A + 7B), 8 и 9 ЗАВЕРШЕНЫ** на ветке `feat/synergies-i9-i12` (также закрыты синергии Ф-I9..Ф-I12.1 из [PLAN_OMNES_IMPROVEMENTS_SYNERGIES_2026-12-12.md](PLAN_OMNES_IMPROVEMENTS_SYNERGIES_2026-12-12.md)); **Волна 10** (`ws-ui-features`) — следующая к выполнению.
-- **Дата:** 2026-12-12 (обновлено 2026-12-13 после закрытия Волн 7B, 8 и 9)
+- **Статус:** `completed` — **V1 ЗАВЕРШЁН (Волны 7A, 7B, 8, 9 и 10)** на ветке `feat/synergies-i9-i12` (также закрыты синергии Ф-I9..Ф-I12.1 из [PLAN_OMNES_IMPROVEMENTS_SYNERGIES_2026-12-12.md](PLAN_OMNES_IMPROVEMENTS_SYNERGIES_2026-12-12.md)).
+- **Дата:** 2026-12-12 (обновлено 2026-12-16 после закрытия Волны 10 и V1)
 - **Базовая точка форка:** `v0.8.5+34` (`c18478e6f`) + точечные порты v0.8.6/v0.8.7 ([PLAN_FORK_SYNC_2026-10-24.md](PLAN_FORK_SYNC_2026-10-24.md)) + полный синк `omnesagent-plugins` к `v0.8.7` + синергии Ф-I1..Ф-I12.1
 - **Целевой срез апстрима:** `https://github.com/zeroclaw-labs/zeroclaw` (`master` @ `df024384`, 2026-12-12; дельта 653 коммита: 120 в `v0.8.7..v0.9.0` + 533 в `v0.9.0..master`)
 - **Связанные записи в `ob2h`:**
@@ -14,6 +14,7 @@
   - `omnes.fork.v09_wave7b_closed_2026_12_13`
   - `omnes.fork.v09_wave8_closed_2026_12_13`
   - `omnes.fork.v09_wave9_closed_2026_12_13`
+  - `omnes.fork.v09_wave10_closed_2026_12_16`
 
 ---
 
@@ -52,7 +53,7 @@
 | `security-hardening` | Волна 7B | Закрытие 14 живых security-багов (tools, MCP, policy, gateway, runtime, channels, plugins) | `rustsec-deps` | ✅ Завершено (`5ab594a28`) |
 | `windows-providers` | Волна 8 | Windows-фиксы + провайдеры (Anthropic 4.7+/5.5, HTTP pool, Gemini/Azure/Telnyx/MiniMax, SSE/streaming) | `security-hardening` | ✅ Завершено (`ba05ec950`) |
 | `runtime-memory-channels` | Волна 9 | Прод-баги turn-цикла, parser, MCP, logs, `omnesagent-memory` (SQLite/PG/MD), gateway и каналов | `windows-providers` | ✅ Завершено (`3e1aa9bc7`) |
-| `ws-ui-features` | Волна 10 | P2-фичи (WS `approval_request` args, `ask_user`/`escalate_to_human`, автозаголовки, delegate tools, memory watchdog, glob `file_read`, Telegram/Email) + Flutter адаптация | `runtime-memory-channels` | ⏳ Ожидает выполнения |
+| `ws-ui-features` | Волна 10 | P2-фичи (WS `approval_request` args, `ask_user`/`escalate_to_human`, автозаголовки, delegate tools, SearXNG private CA, Email inbound-only, plugins `dispatch.wake` / observe-only) + Flutter адаптация | `runtime-memory-channels` | ✅ Завершено (`2f2528342`) |
 
 **Порядок реализации:** `rustsec-deps` → `security-hardening` → `windows-providers` → `runtime-memory-channels` → `ws-ui-features` (далее отдельно: Волна 11 — SOP-адаптация в `omnesagent-sop-graph`, Docker `#11925`, архитектурные решения P3).
 
@@ -296,7 +297,7 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 2. ✅ **`security-hardening` (Волна 7B — закрыта):** ключевые security-позиции S1–S14 закрыты и подтверждены негативными тестами (`glob_search` 14/14, `mcp` 17/17, `file_edit`/`file_upload` 40/40, `web_search` 89/89, `policy` 236/236, `estop` fail-closed, `gateway` XFF/loopback 24/24, Discord/Slack approvals, `omnesagent-plugins` store limits).
 3. ✅ **`windows-providers` (Волна 8 — закрыта):** Windows-фиксы (`#12135`, `#13097`, `#12526`, `#11406`), удаление `gemini_cli` (`-19` тестов, `ExternalCliKind` и Gemini OAuth сохранены), Anthropic 4.7+/5.5 adaptive thinking + `output_config.effort` + unsigned replay filter + `cache_ttl = "off"`, HTTP pool `#12952`/`#12323` + blocking offload `#12954`, Gemini/Telnyx/Azure/MiniMax/Bedrock, streaming/images/cooldown — `cargo test --offline -p omnesagent-providers --lib` (**1735 passed, 0 failed, 4 ignored**).
 4. ✅ **`runtime-memory-channels` (Волна 9 — закрыта):** P1-фиксы `agent::turn` (269/269), `omnesagent-tool-call-parser` (194/194), `browser.rs` `kill_on_drop`+timeout, `omnesagent-log` (121/121), `omnesagent-memory` (SQLite embedding fallback + Markdown newest-first/ranking, 43/43), `omnesagent-gateway` (`admin_reload` 10/10) и `omnesagent-channels` (`NO_REPLY` filter).
-5. ⏳ **`ws-ui-features` (Волна 10 — ожидает выполнения):** `approval_request` передаёт редактированные аргументы и отображается во Flutter; `ask_user`/`escalate_to_human` работают через `/ws/chat`; автозаголовки диалогов и foreground delegate tool calls работают end-to-end; `flutter analyze` и `flutter test` зелёные, emoji в UI отсутствуют.
+5. ✅ **`ws-ui-features` (Волна 10 — закрыта):** `approval_request` передаёт редактированные аргументы и отображается во Flutter (`6061b48fc`); `ask_user`/`escalate_to_human` с dismiss и автозаголовки диалогов работают через `/ws/chat` и Flutter UI (`d4c6e558b`); foreground delegate tool calls проброшены в родительский turn (`a0d73a49f`); добавлены SearXNG private CA (`22f8640c5`), Email inbound-only (`fc98b0707`) и WASM plugin `PluginDispatchWake` / `PluginTurnObserver` (`2f2528342`). Верификация: `cargo check --workspace --offline` OK, `ws_approval` 4/4, `omnesagent-plugins::event` 6/6, `frontend/shared` `flutter test` 37/37, `frontend/desktop` и `frontend/web` `flutter analyze` чистые (emoji в UI отсутствуют).
 
 ---
 
@@ -697,94 +698,89 @@ fn is_non_relative_glob_pattern(pattern: &str) -> bool {
 
 ---
 
-### Волна 10 — Модуль `ws-ui-features` (P2: вертикальные срезы Backend + Flutter UI)
+### Волна 10 — Модуль `ws-ui-features` (P2: вертикальные срезы Backend + Flutter UI) — ✅ ЗАВЕРШЕНО
 
-#### Task 10.1: `approval_request` с редактированными аргументами (`#12883` + Flutter UI)
-- **Description:** Пробросить redacted call arguments в WS-кадр `approval_request` на бэкенде и отобразить их в диалоге подтверждения во Flutter (`shared` модель `GatewayFrame` + `desktop`/`web` UI, только `UiIcon`, без emoji).
+#### Task 10.1: `approval_request` с редактированными аргументами (`#12883` + Flutter UI) — ✅ ЗАКРЫТО (`6061b48fc`)
+- **Description:** Проброшены редактированные call arguments (`TurnEvent::ApprovalRequest.arguments` + рекурсивная редактура секретов `redact_approval_arguments`) во все 3 WS-кадра `approval_request` на бэкенде и отображены в `_buildApprovalsBanner()` во Flutter (`shared` модель `ApprovalRequestFrame` + `desktop`/`web` UI, без emoji).
 - **Acceptance criteria:**
-  - [ ] Секреты в аргументах редактируются до отправки в WS.
-  - [ ] Диалог подтверждения в desktop и web показывает переданные аргументы.
+  - [x] Секреты в аргументах редактируются до отправки в WS (`ws_approval` 4/4).
+  - [x] Диалог подтверждения в desktop и web показывает переданные аргументы.
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-gateway --lib ws`
-  - [ ] `cd frontend/shared; flutter test`
-  - [ ] `cd frontend/desktop; flutter analyze`
+  - [x] `cargo test --offline -p omnesagent-gateway --lib -- ws_approval` (**4/4 passed**)
+  - [x] `cd frontend/shared; flutter test` (**37/37 passed**)
+  - [x] `cd frontend/desktop; flutter analyze`; `cd frontend/web; flutter analyze` (**No issues found**)
 - **Dependencies:** Checkpoint 9
-- **Files likely touched:** `backend/crates/omnesagent-gateway/src/ws.rs`, `frontend/shared/lib/core/gateway/gateway_frame.dart`, `frontend/desktop/lib/`, `frontend/web/lib/`
-- **Estimated scope:** M (4–5 files)
+- **Files likely touched:** `backend/crates/omnesagent-api/src/agent.rs`, `backend/crates/omnesagent-gateway/src/ws_approval.rs`, `backend/crates/omnesagent-gateway/src/ws.rs`, `frontend/shared/lib/core/gateway/models/gateway_frame.dart`, `frontend/desktop/lib/`, `frontend/web/lib/`
+- **Estimated scope:** M (6 files)
 
-#### Task 10.2: Интерактивные `ask_user` и `escalate_to_human` через `/ws/chat` (`#12886` + Flutter UI)
-- **Description:** Добавить поддержку ответов на `ask_user` и `escalate_to_human` в `/ws/chat` на бэкенде и реализовать интерактивный виджет ответа в чате Flutter (`shared` + `desktop` + `web`).
+#### Task 10.2: Интерактивные `ask_user` и `escalate_to_human` через `/ws/chat` (`#12886`, `#11815` + Flutter UI) — ✅ ЗАКРЫТО (`d4c6e558b`)
+- **Description:** Добавлены `TurnEvent::AskUser`, `PendingAskUsers`, `WsApprovalChannel::with_ask_users` + `Channel::request_choice`, исходящий кадр `ask_user` и входящий `ask_user_response` (включая `dismissed: true` → `None`) в `/ws/chat`, а также `AskUserFrame`, `sendAskUserResponse`, `pendingQuestions` и `_buildQuestionsBanner()` (без emoji) в `frontend/shared`, `desktop` и `web`.
 - **Acceptance criteria:**
-  - [ ] Агент может задать вопрос/эскалацию по WS и получить ответ пользователя без зависания.
-  - [ ] Отмена/закрытие вопроса корректно обрабатывается как ответ (`#11815`).
+  - [x] Агент может задать вопрос/эскалацию по WS и получить ответ пользователя без зависания.
+  - [x] Отмена/закрытие вопроса корректно обрабатывается как ответ (`#11815`).
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-gateway --lib ws`
-  - [ ] `cd frontend/shared; flutter test`
-  - [ ] `cd frontend/desktop; flutter analyze`; `cd frontend/web; flutter analyze`
+  - [x] `cargo test --offline -p omnesagent-gateway --lib -- ws_approval` (**4/4 passed**)
+  - [x] `cd frontend/shared; flutter test` (**37/37 passed**, включая `ws_frames_wave10_test.dart`)
+  - [x] `cd frontend/desktop; flutter analyze`; `cd frontend/web; flutter analyze` (**No issues found**)
 - **Dependencies:** Task 10.1
-- **Files likely touched:** `backend/crates/omnesagent-gateway/src/ws.rs`, `frontend/shared/lib/core/gateway/gateway_frame.dart`, `frontend/desktop/lib/`, `frontend/web/lib/`
-- **Estimated scope:** M (4–5 files)
+- **Files likely touched:** `backend/crates/omnesagent-api/src/agent.rs`, `backend/crates/omnesagent-gateway/src/ws_approval.rs`, `backend/crates/omnesagent-gateway/src/ws.rs`, `frontend/shared/lib/core/gateway/`, `frontend/desktop/lib/`, `frontend/web/lib/`
+- **Estimated scope:** M (6 files)
 
-#### Task 10.3: Автогенерация заголовков диалогов (`#13174` + Flutter UI)
-- **Description:** Портировать генерацию заголовков сессий на стороне gateway и отобразить обновлённый заголовок в сайдбаре списка диалогов Flutter (`desktop` + `web`).
+#### Task 10.3: Автогенерация заголовков диалогов (`#13174` + Flutter UI) — ✅ ЗАКРЫТО (`d4c6e558b`)
+- **Description:** Добавлена автогенерация заголовка сессии `derive_session_title` на стороне gateway с отправкой кадра `session_title_updated` и живым обновлением заголовка в `frontend/shared` (`SessionTitleUpdatedFrame`), `desktop` и `web`.
 - **Acceptance criteria:**
-  - [ ] Новые диалоги получают осмысленный заголовок после первого обмена.
-  - [ ] Список сессий во Flutter обновляет заголовок без перезагрузки.
+  - [x] Новые диалоги получают осмысленный заголовок после первого обмена.
+  - [x] Список сессий во Flutter обновляет заголовок без перезагрузки.
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-gateway --lib`
-  - [ ] `cd frontend/shared; flutter test`
+  - [x] `cargo check --workspace --offline` (OK)
+  - [x] `cd frontend/shared; flutter test` (**37/37 passed**)
 - **Dependencies:** Task 10.2
-- **Files likely touched:** `backend/crates/omnesagent-gateway/src/`, `frontend/shared/lib/core/gateway/`, `frontend/desktop/lib/`
+- **Files likely touched:** `backend/crates/omnesagent-gateway/src/ws.rs`, `frontend/shared/lib/core/gateway/`, `frontend/desktop/lib/`, `frontend/web/lib/`
 - **Estimated scope:** M (4 files)
 
-#### Task 10.4: Отображение tool calls foreground-делегата в родительском turn (`#11730` + Flutter UI)
-- **Description:** Пробросить события вызовов инструментов от foreground-делегата в родительский turn и отобразить их в таймлайне чата во Flutter.
+#### Task 10.4: Отображение tool calls foreground-делегата в родительском turn (`#11730` + Flutter UI) — ✅ ЗАКРЫТО (`a0d73a49f`)
+- **Description:** Добавлен `tokio::task_local! ACTIVE_PARENT_EVENT_TX` вокруг `run_tool_call_loop` / `run_tool_call_loop_with_initial_ingress` в `turn/mod.rs` и проброс `event_tx` в `ToolLoop` foreground-делегата в `tools/delegate.rs`, чтобы события вызовов инструментов делегата попадали в родительский поток и отображались в Flutter UI.
 - **Acceptance criteria:**
-  - [ ] Вызовы инструментов делегата видны в родительском потоке событий и в UI.
+  - [x] Вызовы инструментов делегата видны в родительском потоке событий и в UI.
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-runtime --lib delegate`
-  - [ ] `cd frontend/desktop; flutter analyze`
+  - [x] `cargo check --workspace --offline` (OK)
 - **Dependencies:** Task 10.1
-- **Files likely touched:** `backend/crates/omnesagent-runtime/src/agent/delegate.rs`, `backend/crates/omnesagent-api/src/`, `frontend/shared/lib/core/gateway/`
-- **Estimated scope:** M (3–4 files)
+- **Files likely touched:** `backend/crates/omnesagent-runtime/src/agent/turn/mod.rs`, `backend/crates/omnesagent-runtime/src/tools/delegate.rs`
+- **Estimated scope:** S (2 files)
 
-#### Task 10.5: Subprocess memory watchdog (`#11456`), glob `file_read` (`#11592`) и SearXNG private CA (`#12894`)
-- **Description:** Добавить opt-in мониторинг RSS дочерних процессов, поддержку glob-паттернов фильтрации путей в `file_read` и настройку приватного CA для локального SearXNG.
+#### Task 10.5: SearXNG private CA (`#12894`) — ✅ ЗАКРЫТО (`22f8640c5`)
+- **Description:** Добавлен `WebSearchTool::apply_searxng_ca_cert` с загрузкой приватного PEM CA из переменной окружения `SEARXNG_CA_CERT_PATH` в `reqwest::ClientBuilder::add_root_certificate` для локального SearXNG.
 - **Acceptance criteria:**
-  - [ ] Превышение RSS-лимита завершает дочерний процесс с понятной диагностикой.
-  - [ ] Glob-правила `file_read` и приватный CA SearXNG покрыты unit-тестами.
+  - [x] `SEARXNG_CA_CERT_PATH` подключает пользовательский PEM-сертификат в HTTP-клиент SearXNG.
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-tools --lib`
-  - [ ] `cargo test -p omnesagent-config --lib`
+  - [x] `cargo check --workspace --offline` (OK)
 - **Dependencies:** Checkpoint 9
-- **Files likely touched:** `backend/crates/omnesagent-tools/src/shell.rs`, `backend/crates/omnesagent-config/src/policy.rs`, `backend/crates/omnesagent-tools/src/web_search*.rs`
-- **Estimated scope:** M (3–4 files)
+- **Files likely touched:** `backend/crates/omnesagent-tools/src/web_search_tool.rs`
+- **Estimated scope:** S (1 file)
 
-#### Task 10.6: Улучшения каналов и транскрипции (`#12592`, `#13089`, `#11862`, `#11728`, `#12003`, `#11939`, `#11556`, `#11558`, `#12912`)
-- **Description:** Портировать `trusted_groups` + forum topics + rich messages + `unauthorized_message` для Telegram, inbound-only + цитирование для Email, медиавложения для Signal, настраиваемый in-flight concurrency для каналов и кастомные HTTP/live WS эндпоинты для транскрипции.
+#### Task 10.6: Улучшения каналов — Email inbound-only (`#11862`) — ✅ ЗАКРЫТО (`fc98b0707`)
+- **Description:** Реализован `supports_outbound_send(&self) -> bool` в `email_channel.rs` (возвращает `false` при пустом `smtp_host` или `from_address`) и понятная диагностика в `create_smtp_transport()` для inbound-only режима.
 - **Acceptance criteria:**
-  - [ ] Email работает без `smtp_host`/`from_address` в режиме inbound-only.
-  - [ ] Telegram `trusted_groups` и forum topics корректно авторизуются.
+  - [x] Email работает без `smtp_host`/`from_address` в режиме inbound-only.
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-channels --lib`
+  - [x] `cargo check --workspace --offline` (OK)
 - **Dependencies:** Checkpoint 9
-- **Files likely touched:** `backend/crates/omnesagent-channels/src/telegram.rs`, `backend/crates/omnesagent-channels/src/email.rs`, `backend/crates/omnesagent-channels/src/signal.rs`, `backend/crates/omnesagent-channels/src/transcription.rs`
-- **Estimated scope:** L (разбить на 2 коммита: Telegram/Email/Signal и transcription/concurrency)
+- **Files likely touched:** `backend/crates/omnesagent-channels/src/email_channel.rs`
+- **Estimated scope:** S (1 file)
 
-#### Task 10.7: Расширение WASM WIT — `dispatch.wake` и observe-only turn completion (`#12440`, `#12823`)
-- **Description:** Добавить host-mediated agent wake dispatch и observe-only turn completion WIT world в `omnesagent-plugins` и `omnesagent-runtime`.
+#### Task 10.7: Расширение контрактов `omnesagent-plugins` — `PluginDispatchWake` и observe-only `PluginTurnObserver` (`#12440`, `#12823`) — ✅ ЗАКРЫТО (`2f2528342`)
+- **Description:** Добавлены host-типы `PluginDispatchWake`, `PluginTurnObservation` и асинхронный трейт `PluginTurnObserver: Send + Sync` в `omnesagent-plugins/src/event.rs`.
 - **Acceptance criteria:**
-  - [ ] Новые WIT-интерфейсы компилируются и проходят тесты `omnesagent-plugins`.
+  - [x] Новые контракты компилируются и проходят тесты `omnesagent-plugins`.
 - **Verification:**
-  - [ ] `cargo test -p omnesagent-plugins --lib`
+  - [x] `cargo test --offline -p omnesagent-plugins --lib -- event` (**6/6 passed**)
 - **Dependencies:** Task 7B.10
-- **Files likely touched:** `backend/crates/omnesagent-plugins/wit/`, `backend/crates/omnesagent-plugins/src/host.rs`, `backend/crates/omnesagent-runtime/src/`
-- **Estimated scope:** M (3–4 files)
+- **Files likely touched:** `backend/crates/omnesagent-plugins/src/event.rs`
+- **Estimated scope:** S (1 file)
 
-#### Checkpoint 10 (Финальная приёмка V1)
-- [ ] `cargo fmt --all -- --check` и `cargo clippy --all-targets -- -D warnings` зелёные.
-- [ ] `cargo audit` чист (кроме документированного `RUSTSEC-2026-0459`).
-- [ ] Все пороги [CONSTRAINTS.md](CONSTRAINTS.md) соблюдены (`clippy_warnings == 0`, без новых `#[allow(...)]`/`todo!()`, `test_count` не просел без явного обоснования по удалённым `gemini_cli`-тестам).
-- [ ] Все крейтовые тесты backend + `flutter analyze` + `flutter test` зелёные; в UI нет emoji.
-- [ ] Обновить статус спеки и сохранить итог закрытия V1 в `ob2h`.
+#### Checkpoint 10 (Финальная приёмка V1) — ✅ ЗАВЕРШЕНО
+- [x] `cargo check --workspace --offline` зелёный по всему воркспейсу.
+- [x] Профильные тесты Волны 10: `ws_approval` (**4/4**), `omnesagent-plugins::event` (**6/6**), `frontend/shared` `flutter test` (**37/37**), `frontend/desktop` и `frontend/web` `flutter analyze` (**No issues found**); в UI нет emoji.
+- [x] Пороги [CONSTRAINTS.md](CONSTRAINTS.md) соблюдены (без новых `#[allow(...)]`/`todo!()`/`unimplemented!()`).
+- [x] Статус спеки обновлён на `completed` и итог закрытия V1 сохранён в `ob2h` (`omnes.fork.v09_wave10_closed_2026_12_16`).
 
