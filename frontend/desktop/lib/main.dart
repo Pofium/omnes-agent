@@ -15,15 +15,17 @@ void main() async {
   await windowManager.ensureInitialized();
   await GetStorage.init();
   DesktopI18n.init();
-  Get.put(DesktopThemeController());
+  final themeController = Get.put(DesktopThemeController());
 
   runApp(const OmnesDesktopApp());
 
-  const windowOptions = WindowOptions(
-    size: Size(1360, 860),
-    minimumSize: Size(1024, 640),
+  final windowOptions = WindowOptions(
+    size: const Size(1360, 860),
+    minimumSize: const Size(1024, 640),
     center: true,
-    backgroundColor: Color(0xFF0D1117),
+    backgroundColor: themeController.isDarkMode.value
+        ? DesktopTheme.bgSidebarDark
+        : DesktopTheme.bgSidebarLight,
     skipTaskbar: false,
     titleBarStyle: TitleBarStyle.normal,
     title: 'OmnesAgent Desktop ADE',
@@ -47,7 +49,7 @@ class OmnesDesktopApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: DesktopTheme.lightTheme,
       darkTheme: DesktopTheme.darkTheme,
-      themeMode: ThemeMode.dark,
+      themeMode: DesktopThemeController.to.themeMode,
       translations: LocalString(),
       locale: const Locale('ru', 'RU'),
       fallbackLocale: const Locale('en', 'US'),

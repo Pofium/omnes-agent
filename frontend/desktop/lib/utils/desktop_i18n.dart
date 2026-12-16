@@ -133,8 +133,6 @@ class DesktopI18n {
   static String get selectInterfaceLang => tr('Выберите язык интерфейса рабочего окружения OmnesAgent.', 'Choose the UI language for OmnesAgent workstation.');
   static String get closeSettings => tr('Закрыть настройки', 'Close settings');
   static String get connected => tr('Подключено', 'Connected');
-  static String get memorySettingTitle => tr('Долговременная память ob2h AST', 'Long-term ob2h AST Memory');
-  static String get memorySettingSubtitle => tr('Управляет использованием графа фактов и символов кода в задачах без лишней траты токенов.', 'Controls AST code graph and facts memory without wasting context tokens.');
   static String get gatewayDaemonTitle => tr('Gateway Runtime Daemon', 'Gateway Runtime Daemon');
   static String get gatewayDaemonSubtitle => tr('Подключение клиента к локальному Rust gateway демону и исполнителям инструментов.', 'Client connection to local Rust gateway daemon and tool runners.');
   static String get terminalFontTitle => tr('Шрифт встроенного терминала', 'Integrated Terminal Font');

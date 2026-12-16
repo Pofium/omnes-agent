@@ -38,7 +38,6 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
 
   // General settings state
   String currentLanguage = 'Русский (Russian)';
-  bool memoryEnabled = true;
   bool inheritTerminal = true;
   bool enhancedGrep = true;
   String startupSessionMode = 'last';
@@ -1613,18 +1612,6 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
                 }
               },
             ),
-          ),
-        ),
-        const SizedBox(height: 16),
-
-        // Memory ob2h AST
-        _buildSettingCard(
-          title: DesktopI18n.memorySettingTitle,
-          subtitle: DesktopI18n.memorySettingSubtitle,
-          control: Switch(
-            value: memoryEnabled,
-            activeColor: DesktopTheme.accentBrand,
-            onChanged: (val) => setState(() => memoryEnabled = val),
           ),
         ),
         const SizedBox(height: 16),

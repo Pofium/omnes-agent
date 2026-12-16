@@ -31,7 +31,7 @@ class OmnesDesktopApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: DesktopTheme.lightTheme,
       darkTheme: DesktopTheme.darkTheme,
-      themeMode: ThemeMode.dark,
+      themeMode: DesktopThemeController.to.themeMode,
       translations: LocalString(),
       locale: const Locale('ru', 'RU'),
       fallbackLocale: const Locale('en', 'US'),

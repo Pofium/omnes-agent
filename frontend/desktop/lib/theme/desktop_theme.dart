@@ -2,14 +2,42 @@
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:get_storage/get_storage.dart';
 
+// Manages Light/Dark theme state and persists user selection in GetStorage.
 class DesktopThemeController extends GetxController {
   static DesktopThemeController get to => Get.find();
+  static const String storageKey = 'desktop_theme_mode';
+
   final isDarkMode = true.obs;
 
+  DesktopThemeController() {
+    _loadSavedTheme();
+  }
+
+  ThemeMode get themeMode => isDarkMode.value ? ThemeMode.dark : ThemeMode.light;
+
+  void _loadSavedTheme() {
+    try {
+      final saved = GetStorage().read<String>(storageKey);
+      if (saved == 'light') {
+        isDarkMode.value = false;
+      } else if (saved == 'dark') {
+        isDarkMode.value = true;
+      }
+    } catch (_) {}
+  }
+
+  void setDarkMode(bool dark) {
+    isDarkMode.value = dark;
+    try {
+      GetStorage().write(storageKey, dark ? 'dark' : 'light');
+    } catch (_) {}
+    Get.changeThemeMode(themeMode);
+  }
+
   void toggleTheme() {
-    isDarkMode.value = !isDarkMode.value;
-    Get.changeThemeMode(isDarkMode.value ? ThemeMode.dark : ThemeMode.light);
+    setDarkMode(!isDarkMode.value);
   }
 }
 
