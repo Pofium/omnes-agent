@@ -942,6 +942,25 @@ impl WebSearchTool {
             })
     }
 
+/// Attach an optional private CA certificate PEM for local SearXNG instances
+/// when `SEARXNG_CA_CERT_PATH` is configured (#12894).
+fn apply_searxng_ca_cert(
+    builder: reqwest::ClientBuilder,
+) -> anyhow::Result<reqwest::ClientBuilder> {
+    let Some(ca_path) = std::env::var("SEARXNG_CA_CERT_PATH")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(builder);
+    };
+    let pem = std::fs::read(&ca_path)
+        .map_err(|e| anyhow::anyhow!("Failed to read SEARXNG_CA_CERT_PATH '{ca_path}': {e}"))?;
+    let cert = reqwest::Certificate::from_pem(&pem)
+        .map_err(|e| anyhow::anyhow!("Invalid PEM in SEARXNG_CA_CERT_PATH '{ca_path}': {e}"))?;
+    Ok(builder.add_root_certificate(cert))
+}
+
     async fn search_searxng(&self, query: &str) -> anyhow::Result<String> {
         let instance_url = self.resolve_searxng_instance_url()?;
         let base_url = instance_url.trim_end_matches('/');
@@ -955,6 +974,7 @@ impl WebSearchTool {
         let builder = reqwest::Client::builder()
             .timeout(Duration::from_secs(self.timeout_secs))
             .user_agent("OmnesAgent/1.0");
+        let builder = Self::apply_searxng_ca_cert(builder)?;
         let builder =
             omnesagent_config::schema::apply_runtime_proxy_to_builder(builder, "tool.web_search");
         let client = builder.build()?;
