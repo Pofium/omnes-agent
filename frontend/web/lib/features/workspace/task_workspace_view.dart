@@ -3605,12 +3605,11 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
   // POPUP MENUS
   // ==========================================
   // Helper to show Cyber-minimal anchored menu adhering to DESIGN_SYSTEM.md §4.2:
-  // When trigger is near the bottom (like bottom composer), it pops UPWARDS with a 6px margin.
-  // When trigger is in the upper area (like hero prompt), it pops DOWNWARDS.
+  // Computes exact menu height from items (including 16px vertical menu padding) so the menu
+  // sits strictly 6px above bottom-bar triggers or 4px below upper-area triggers with no gap or overlap.
   Future<T?> _showAnchoredCyberMenu<T>({
     required BuildContext buttonContext,
     required List<PopupMenuEntry<T>> items,
-    double estimatedHeight = 180,
     double minWidth = 220,
   }) async {
     final RenderBox? button = buttonContext.findRenderObject() as RenderBox?;
@@ -3622,29 +3621,43 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
     final screenHeight = overlay.size.height;
     final screenWidth = overlay.size.width;
 
+    // Exact rendered menu height: Flutter PopupMenu adds 8px vertical padding top and bottom.
+    final double exactHeight = items.fold<double>(
+      16.0,
+      (sum, entry) => sum + entry.height,
+    );
+    final double menuHeight = exactHeight.clamp(48.0, screenHeight - 24.0);
+
     // Trigger in lower half / near bottom opens UPWARDS (DESIGN_SYSTEM.md §4.2)
     final isBottomHalf = buttonBottomRight.dy > screenHeight / 2;
 
     final double top;
+    final double bottom;
     if (isBottomHalf) {
-      // Pop UPWARDS: menu ends 6px above the button top
-      top = (buttonTopLeft.dy - estimatedHeight - 6.0).clamp(8.0, screenHeight - estimatedHeight - 8.0);
+      // Pop UPWARDS: menu bottom ends strictly 6px above button top.
+      top = (buttonTopLeft.dy - menuHeight - 6.0).clamp(8.0, screenHeight - menuHeight - 8.0);
+      bottom = (screenHeight - (top + menuHeight)).clamp(8.0, screenHeight - top);
     } else {
-      // Pop DOWNWARDS: menu starts 4px below the button bottom
-      top = buttonBottomRight.dy + 4.0;
+      // Pop DOWNWARDS: menu top starts strictly 4px below button bottom.
+      top = (buttonBottomRight.dy + 4.0).clamp(8.0, screenHeight - menuHeight - 8.0);
+      bottom = (screenHeight - (top + menuHeight)).clamp(8.0, screenHeight - top);
     }
 
-    // Horizontal alignment: if in right half, align right edge with button right edge
-    final isRightHalf = buttonTopLeft.dx > screenWidth / 2;
-    final double left = isRightHalf
-        ? (buttonBottomRight.dx - minWidth).clamp(8.0, screenWidth - minWidth - 8.0)
-        : buttonTopLeft.dx.clamp(8.0, screenWidth - minWidth - 8.0);
+    // Horizontal anchoring: let Flutter align left edge when button is in left half,
+    // or right edge flush with buttonBottomRight.dx when in right half.
+    final double left = buttonTopLeft.dx.clamp(8.0, screenWidth - 8.0);
+    final double right = (screenWidth - buttonBottomRight.dx).clamp(8.0, screenWidth - 8.0);
 
     return showMenu<T>(
       context: buttonContext,
-      position: RelativeRect.fromLTRB(left, top, screenWidth - (left + minWidth), screenHeight - top),
+      position: RelativeRect.fromLTRB(left, top, right, bottom),
+      constraints: BoxConstraints(
+        minWidth: minWidth,
+        maxWidth: minWidth > 320 ? minWidth : 340,
+      ),
       items: items,
       color: DesktopTheme.bgSurface,
+      surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
         side: BorderSide(color: DesktopTheme.borderSubtle, width: 1),
@@ -3785,7 +3798,6 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
           onTap: () async {
             final val = await _showAnchoredCyberMenu<String>(
               buttonContext: btnCtx,
-              estimatedHeight: 155,
               minWidth: 260,
               items: [
                 _buildPopupItem('attachment', Icons.attach_file, 'Прикрепить файл / изображение...'),
@@ -3839,7 +3851,6 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
             onTap: () async {
               final selected = await _showAnchoredCyberMenu<PermissionMode>(
                 buttonContext: btnCtx,
-                estimatedHeight: 240,
                 minWidth: 280,
                 items: [
                   _buildPermissionItem(
@@ -3925,10 +3936,8 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
           message: hasProviders ? 'Выбор LLM-провайдера' : 'Провайдеры не настроены (нажмите для настройки)',
           child: InkWell(
             onTap: () async {
-              final double estHeight = !hasProviders ? 80.0 : (40.0 + configuredProvs.length * 36.0 + 44.0);
               final val = await _showAnchoredCyberMenu<String>(
                 buttonContext: btnCtx,
-                estimatedHeight: estHeight,
                 minWidth: 230,
                 items: !hasProviders
                     ? [
@@ -3944,24 +3953,24 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
                           value: 'manage',
                           height: 40,
                           child: Row(
-                            children: const [
-                              Icon(Icons.add_circle_outline, size: 14, color: DesktopTheme.accentBrand),
-                              SizedBox(width: 8),
+                            children: [
+                              const Icon(Icons.add_circle_outline, size: 14, color: DesktopTheme.accentBrand),
+                              const SizedBox(width: 8),
                               Text(
                                 'Подключить провайдер (API Key)...',
-                                style: TextStyle(fontSize: 12, color: Colors.white),
+                                style: TextStyle(fontSize: 12, color: DesktopTheme.textPrimary),
                               ),
                             ],
                           ),
                         ),
                       ]
                     : [
-                        const PopupMenuItem(
+                        PopupMenuItem(
                           enabled: false,
                           height: 28,
                           child: Text(
                             'АКТИВНЫЕ ПРОВАЙДЕРЫ',
-                            style: TextStyle(fontSize: 10, color: Color(0xFF64748B), fontWeight: FontWeight.bold),
+                            style: TextStyle(fontSize: 10, color: DesktopTheme.textMuted, fontWeight: FontWeight.bold),
                           ),
                         ),
                         for (final p in configuredProvs)
@@ -3973,7 +3982,7 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
                                 Icon(
                                   p['isCustom'] == true ? Icons.cloud_queue : Icons.hub_outlined,
                                   size: 13,
-                                  color: activeProvId == p['id'] ? DesktopTheme.accentBrand : const Color(0xFF94A3B8),
+                                  color: activeProvId == p['id'] ? DesktopTheme.accentBrand : DesktopTheme.textMuted,
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
@@ -3981,8 +3990,8 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
                                     p['name'] as String,
                                     style: TextStyle(
                                       fontSize: 12,
-                                      color: activeProvId == p['id'] ? DesktopTheme.accentBrand : Colors.white,
-                                      fontWeight: activeProvId == p['id'] ? FontWeight.bold : FontWeight.normal,
+                                      color: activeProvId == p['id'] ? DesktopTheme.accentBrand : DesktopTheme.textPrimary,
+                                      fontWeight: activeProvId == p['id'] ? FontWeight.w600 : FontWeight.w500,
                                     ),
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -3992,15 +4001,15 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
                               ],
                             ),
                           ),
-                        const PopupMenuDivider(height: 1),
+                        const PopupMenuDivider(height: 8),
                         PopupMenuItem(
                           value: 'manage',
                           height: 36,
                           child: Row(
-                            children: const [
-                              Icon(Icons.settings_outlined, size: 14, color: Color(0xFF94A3B8)),
-                              SizedBox(width: 8),
-                              Text('Управление провайдерами...', style: TextStyle(fontSize: 12, color: Color(0xFFCBD5E1))),
+                            children: [
+                              Icon(Icons.settings_outlined, size: 14, color: DesktopTheme.textMuted),
+                              const SizedBox(width: 8),
+                              Text('Управление провайдерами...', style: TextStyle(fontSize: 12, color: DesktopTheme.textSecondary)),
                             ],
                           ),
                         ),
@@ -4068,10 +4077,8 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
           message: hasConfigured ? DesktopI18n.modelTooltip : 'Нет доступных моделей',
           child: InkWell(
             onTap: () async {
-              final double estHeight = !hasConfigured ? 80.0 : (36.0 + configured.length * 36.0 + 44.0);
               final val = await _showAnchoredCyberMenu<String>(
                 buttonContext: btnCtx,
-                estimatedHeight: estHeight,
                 minWidth: 230,
                 items: !hasConfigured
                     ? [
@@ -4087,12 +4094,12 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
                           value: 'manage',
                           height: 40,
                           child: Row(
-                            children: const [
-                              Icon(Icons.add_circle_outline, size: 14, color: DesktopTheme.accentBrand),
-                              SizedBox(width: 8),
+                            children: [
+                              const Icon(Icons.add_circle_outline, size: 14, color: DesktopTheme.accentBrand),
+                              const SizedBox(width: 8),
                               Text(
                                 'Подключить провайдер (API Key)...',
-                                style: TextStyle(fontSize: 12, color: Colors.white),
+                                style: TextStyle(fontSize: 12, color: DesktopTheme.textPrimary),
                               ),
                             ],
                           ),
@@ -4104,20 +4111,20 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
                           height: 28,
                           child: Text(
                             'ДОСТУПНЫЕ МОДЕЛИ',
-                            style: const TextStyle(fontSize: 10, color: Color(0xFF64748B), fontWeight: FontWeight.bold),
+                            style: TextStyle(fontSize: 10, color: DesktopTheme.textMuted, fontWeight: FontWeight.bold),
                           ),
                         ),
                         for (final m in configured)
                           _buildModelItem(m, active == m),
-                        const PopupMenuDivider(height: 1),
+                        const PopupMenuDivider(height: 8),
                         PopupMenuItem(
                           value: 'manage',
                           height: 36,
                           child: Row(
                             children: [
-                              const Icon(Icons.settings_outlined, size: 14, color: Color(0xFF94A3B8)),
+                              Icon(Icons.settings_outlined, size: 14, color: DesktopTheme.textMuted),
                               const SizedBox(width: 8),
-                              Text(DesktopI18n.providerSettingsAction, style: const TextStyle(fontSize: 12, color: Color(0xFFCBD5E1))),
+                              Text(DesktopI18n.providerSettingsAction, style: TextStyle(fontSize: 12, color: DesktopTheme.textSecondary)),
                             ],
                           ),
                         ),
@@ -4178,7 +4185,6 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
             onTap: () async {
               final selected = await _showAnchoredCyberMenu<String>(
                 buttonContext: btnCtx,
-                estimatedHeight: 150,
                 minWidth: 160,
                 items: [
                   _buildThoughtItem('Low', level == 'Low'),
@@ -4336,9 +4342,9 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
       height: 32,
       child: Row(
         children: [
-          Icon(icon, size: 15, color: const Color(0xFF94A3B8)),
+          Icon(icon, size: 15, color: DesktopTheme.textMuted),
           const SizedBox(width: 10),
-          Text(label, style: const TextStyle(fontSize: 12, color: Color(0xFFE2E8F0))),
+          Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: DesktopTheme.textPrimary)),
         ],
       ),
     );
@@ -4356,15 +4362,15 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
       height: 48,
       child: Row(
         children: [
-          Icon(icon, size: 15, color: isSelected ? DesktopTheme.accentBrand : const Color(0xFF94A3B8)),
+          Icon(icon, size: 15, color: isSelected ? DesktopTheme.accentBrand : DesktopTheme.textMuted),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(title, style: TextStyle(fontSize: 12, fontWeight: isSelected ? FontWeight.bold : FontWeight.w500, color: Colors.white)),
-                Text(desc, style: const TextStyle(fontSize: 10, color: Color(0xFF64748B))),
+                Text(title, style: TextStyle(fontSize: 12, fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500, color: DesktopTheme.textPrimary)),
+                Text(desc, style: TextStyle(fontSize: 10, color: DesktopTheme.textMuted)),
               ],
             ),
           ),
@@ -4380,7 +4386,14 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
       height: 34,
       child: Row(
         children: [
-          Text(model, style: TextStyle(fontSize: 12, color: isSelected ? DesktopTheme.accentBrand : const Color(0xFFE2E8F0))),
+          Text(
+            model,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+              color: isSelected ? DesktopTheme.accentBrand : DesktopTheme.textPrimary,
+            ),
+          ),
           const Spacer(),
           if (isSelected) const Icon(Icons.check, size: 14, color: DesktopTheme.accentBrand),
         ],
@@ -4394,7 +4407,14 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
       height: 32,
       child: Row(
         children: [
-          Text(level, style: TextStyle(fontSize: 12, color: isSelected ? DesktopTheme.accentBrand : const Color(0xFFE2E8F0))),
+          Text(
+            level,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+              color: isSelected ? DesktopTheme.accentBrand : DesktopTheme.textPrimary,
+            ),
+          ),
           const Spacer(),
           if (isSelected) const Icon(Icons.check, size: 14, color: DesktopTheme.accentBrand),
         ],
