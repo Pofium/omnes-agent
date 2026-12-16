@@ -444,16 +444,30 @@ pub(crate) enum InitialIngressSubject<'a> {
     AlreadyAdmitted,
 }
 
+tokio::task_local! {
+    /// Parent turn's `TurnEvent` sender, propagated to foreground delegate sub-turns
+    /// so delegate tool calls surface live in the parent timeline and UI (#11730).
+    pub(crate) static ACTIVE_PARENT_EVENT_TX: Option<
+        tokio::sync::mpsc::Sender<omnesagent_api::agent::TurnEvent>,
+    >;
+}
+
 pub(crate) async fn run_tool_call_loop_with_initial_ingress(
     p: ToolLoop<'_>,
     subject: InitialIngressSubject<'_>,
     reported_usage: Option<ReportedRequestUsage>,
 ) -> Result<String> {
-    run_tool_call_loop_impl(p, Some(subject), reported_usage).await
+    let parent_tx = p.event_tx.clone();
+    ACTIVE_PARENT_EVENT_TX
+        .scope(parent_tx, run_tool_call_loop_impl(p, Some(subject), reported_usage))
+        .await
 }
 
 pub async fn run_tool_call_loop(p: ToolLoop<'_>) -> Result<String> {
-    run_tool_call_loop_impl(p, None, None).await
+    let parent_tx = p.event_tx.clone();
+    ACTIVE_PARENT_EVENT_TX
+        .scope(parent_tx, run_tool_call_loop_impl(p, None, None))
+        .await
 }
 
 async fn run_tool_call_loop_impl<'a>(

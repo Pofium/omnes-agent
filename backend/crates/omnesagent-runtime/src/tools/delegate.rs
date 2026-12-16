@@ -3466,6 +3466,10 @@ impl DelegateTool {
         let turn_id = uuid::Uuid::new_v4().to_string();
         let pacing = omnesagent_config::schema::PacingConfig::default();
         let loop_knobs = LoopKnobs::default();
+        let parent_event_tx = crate::agent::turn::ACTIVE_PARENT_EVENT_TX
+            .try_with(Clone::clone)
+            .ok()
+            .flatten();
         let execution = tokio::time::timeout(
             Duration::from_secs(agentic_timeout_secs),
             run_tool_call_loop(ToolLoop {
@@ -3520,7 +3524,7 @@ impl DelegateTool {
                 // TODO thread from parent in future
                 channel: None,
                 collected_receipts,
-                event_tx: None,
+                event_tx: parent_event_tx,
                 steering: None,
                 new_messages_out: None,
                 image_cache: None,
