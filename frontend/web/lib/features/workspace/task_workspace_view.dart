@@ -1880,6 +1880,8 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
             final app = approvals[idx];
             final tool = app['tool_name'] ?? 'tool';
             final summary = app['arguments_summary'] ?? '';
+            final rawArgs = app['arguments'];
+            final argsMap = rawArgs is Map ? Map<String, dynamic>.from(rawArgs) : null;
             final timeout = app['timeout_secs'];
 
             return Container(
@@ -1946,6 +1948,28 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
                             style: TextStyle(fontSize: 11, fontFamily: 'Consolas', color: DesktopTheme.textPrimary),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                        if (argsMap != null && argsMap.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: DesktopTheme.bgSurfaceElevated,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: DesktopTheme.borderSubtle),
+                            ),
+                            child: Text(
+                              argsMap.entries.map((e) => '${e.key}: ${e.value}').join('\n'),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontFamily: 'Consolas',
+                                color: DesktopTheme.textSecondary,
+                              ),
+                              maxLines: 4,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ],
                       ],

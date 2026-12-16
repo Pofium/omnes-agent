@@ -95,6 +95,9 @@ sealed class GatewayFrame {
           requestId: json['request_id'] as String? ?? '',
           toolName: (json['tool'] ?? json['tool_name']) as String? ?? 'tool',
           argumentsSummary: json['arguments_summary'] as String? ?? json['arguments']?.toString() ?? '',
+          arguments: json['arguments'] is Map
+              ? Map<String, dynamic>.from(json['arguments'] as Map)
+              : null,
           timeoutSecs: json['timeout_secs'] as int?,
         );
       case 'session_meta':
@@ -230,12 +233,14 @@ class ApprovalRequestFrame extends GatewayFrame {
   final String requestId;
   final String toolName;
   final String argumentsSummary;
+  final Map<String, dynamic>? arguments;
   final int? timeoutSecs;
 
   const ApprovalRequestFrame({
     required this.requestId,
     required this.toolName,
     required this.argumentsSummary,
+    this.arguments,
     this.timeoutSecs,
   }) : super('approval_request');
 }

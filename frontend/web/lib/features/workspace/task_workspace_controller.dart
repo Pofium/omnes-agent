@@ -817,6 +817,7 @@ class DesktopTaskWorkspaceController extends GetxController {
         'request_id': frame.requestId,
         'tool_name': frame.toolName,
         'arguments_summary': frame.argumentsSummary,
+        'arguments': frame.arguments,
         'timeout_secs': frame.timeoutSecs,
       });
       _scrollToBottom();

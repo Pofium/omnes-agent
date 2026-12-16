@@ -834,14 +834,21 @@ async fn handle_socket(
                         request_id,
                         tool_name,
                         arguments_summary,
+                        arguments,
                         timeout_secs,
-                    } => serde_json::json!({
-                        "type": "approval_request",
-                        "request_id": request_id,
-                        "tool": tool_name,
-                        "arguments_summary": arguments_summary,
-                        "timeout_secs": timeout_secs,
-                    }),
+                    } => {
+                        let mut frame = serde_json::json!({
+                            "type": "approval_request",
+                            "request_id": request_id,
+                            "tool": tool_name,
+                            "arguments_summary": arguments_summary,
+                            "timeout_secs": timeout_secs,
+                        });
+                        if let Some(args) = arguments {
+                            frame["arguments"] = args;
+                        }
+                        frame
+                    }
                     other => {
                         ::omnesagent_log::record!(WARN, ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Note).with_outcome(::omnesagent_log::EventOutcome::Unknown).with_attrs(::serde_json::json!({"kind": format!("{:?}", other)})), "non-ApprovalRequest event leaked into approval channel");
                         continue;
@@ -1301,15 +1308,19 @@ async fn process_chat_message(
                         request_id,
                         tool_name,
                         arguments_summary,
+                        arguments,
                         timeout_secs,
                     } = event {
-                        let frame = serde_json::json!({
+                        let mut frame = serde_json::json!({
                             "type": "approval_request",
                             "request_id": request_id,
                             "tool": tool_name,
                             "arguments_summary": arguments_summary,
                             "timeout_secs": timeout_secs,
                         });
+                        if let Some(args) = arguments {
+                            frame["arguments"] = args;
+                        }
                         let _ = sender.send(Message::Text(frame.to_string().into())).await;
                     }
                 }
@@ -1365,14 +1376,21 @@ async fn process_chat_message(
                             request_id,
                             tool_name,
                             arguments_summary,
+                            arguments,
                             timeout_secs,
-                        } => serde_json::json!({
-                            "type": "approval_request",
-                            "request_id": request_id,
-                            "tool": tool_name,
-                            "arguments_summary": arguments_summary,
-                            "timeout_secs": timeout_secs,
-                        }),
+                        } => {
+                            let mut frame = serde_json::json!({
+                                "type": "approval_request",
+                                "request_id": request_id,
+                                "tool": tool_name,
+                                "arguments_summary": arguments_summary,
+                                "timeout_secs": timeout_secs,
+                            });
+                            if let Some(args) = arguments {
+                                frame["arguments"] = args;
+                            }
+                            frame
+                        }
                         TurnEvent::HistoryTrimmed {
                             dropped_messages,
                             kept_turns,

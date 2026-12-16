@@ -5527,6 +5527,7 @@ fn notification_for_turn_event(
             request_id,
             tool_name,
             arguments_summary,
+            arguments: _,
             timeout_secs,
         } => SessionUpdateEvent::ApprovalRequest {
             session_id: session_id.to_string(),
@@ -8124,6 +8125,7 @@ mod tests {
             request_id: "ar_1".into(),
             tool_name: "bash".into(),
             arguments_summary: "rm -rf /".into(),
+            arguments: None,
             timeout_secs: 30,
         };
         let json = notification_for_turn_event("s1", &event, None).unwrap();
