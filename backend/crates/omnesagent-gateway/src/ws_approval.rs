@@ -19,8 +19,17 @@ use omnesagent_api::channel::{
 /// the oneshot when an `approval_response` frame arrives.
 pub type PendingApprovals = Arc<Mutex<HashMap<String, oneshot::Sender<ChannelApprovalResponse>>>>;
 
+/// Shared map keyed by `request_id` for interactive `ask_user` / `escalate_to_human`
+/// prompts over `/ws/chat` (#12886, #11815). `None` denotes an explicit dismiss/cancel.
+pub type PendingAskUsers = Arc<Mutex<HashMap<String, oneshot::Sender<Option<String>>>>>;
+
 /// Construct an empty pending-approvals registry for a fresh connection.
 pub fn new_pending_approvals() -> PendingApprovals {
+    Arc::new(Mutex::new(HashMap::new()))
+}
+
+/// Construct an empty pending-ask-user registry for a fresh connection.
+pub fn new_pending_ask_users() -> PendingAskUsers {
     Arc::new(Mutex::new(HashMap::new()))
 }
 
@@ -30,6 +39,7 @@ pub fn new_pending_approvals() -> PendingApprovals {
 pub struct WsApprovalChannel {
     event_tx: mpsc::Sender<TurnEvent>,
     pending: PendingApprovals,
+    pending_ask_users: Option<PendingAskUsers>,
     timeout: Duration,
 }
 
@@ -42,8 +52,15 @@ impl WsApprovalChannel {
         Self {
             event_tx,
             pending,
+            pending_ask_users: None,
             timeout,
         }
+    }
+
+    /// Enable interactive `ask_user` / `escalate_to_human` choice prompts over WS (#12886).
+    pub fn with_ask_users(mut self, pending_ask_users: PendingAskUsers) -> Self {
+        self.pending_ask_users = Some(pending_ask_users);
+        self
     }
 }
 
@@ -89,6 +106,39 @@ impl Channel for WsApprovalChannel {
 
     fn supports_free_form_ask(&self) -> bool {
         false
+    }
+
+    async fn request_choice(
+        &self,
+        question: &str,
+        choices: &[String],
+        timeout: Duration,
+    ) -> anyhow::Result<Option<String>> {
+        let Some(ref pending_ask_users) = self.pending_ask_users else {
+            return Ok(None);
+        };
+        let request_id = Uuid::new_v4().to_string();
+        let (tx, rx) = oneshot::channel();
+        pending_ask_users.lock().insert(request_id.clone(), tx);
+
+        let event = TurnEvent::AskUser {
+            request_id: request_id.clone(),
+            prompt: question.to_string(),
+            options: choices.to_vec(),
+            timeout_secs: timeout.as_secs(),
+        };
+        if self.event_tx.send(event).await.is_err() {
+            pending_ask_users.lock().remove(&request_id);
+            return Ok(None);
+        }
+
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(answer)) => Ok(answer),
+            Ok(Err(_)) | Err(_) => {
+                pending_ask_users.lock().remove(&request_id);
+                Ok(None)
+            }
+        }
     }
 
     /// Delegates to [`Self::request_approval_attributed`] and drops the

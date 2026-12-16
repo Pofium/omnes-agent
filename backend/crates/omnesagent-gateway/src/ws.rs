@@ -5,7 +5,10 @@
 //! transport forwards the summary without rebuilding it from raw arguments.
 
 use super::AppState;
-use crate::ws_approval::{PendingApprovals, WsApprovalChannel, new_pending_approvals};
+use crate::ws_approval::{
+    PendingApprovals, PendingAskUsers, WsApprovalChannel, new_pending_approvals,
+    new_pending_ask_users,
+};
 use axum::{
     extract::{
         Query, State, WebSocketUpgrade,
@@ -28,6 +31,30 @@ use omnesagent_runtime::sop::approval::{
 /// `approval_request` frame before the channel auto-denies. Mirrors the
 /// channel-side default on `TelegramConfig::approval_timeout_secs`.
 const WS_APPROVAL_TIMEOUT_SECS: u64 = 120;
+
+/// Derive a concise, single-line conversation title from a user prompt (#13174).
+fn derive_session_title(prompt: &str) -> String {
+    let collapsed: String = prompt
+        .replace(['\r', '\n', '\t'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let trimmed = collapsed.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    const MAX_CHARS: usize = 60;
+    if trimmed.chars().count() <= MAX_CHARS {
+        return trimmed.to_string();
+    }
+    let truncated: String = trimmed.chars().take(MAX_CHARS).collect();
+    if let Some(idx) = truncated.rfind(' ')
+        && idx >= 20
+    {
+        return format!("{}...", truncated[..idx].trim_end());
+    }
+    format!("{}...", truncated.trim_end())
+}
 
 fn gateway_steering_input(content: String) -> omnesagent_runtime::agent::SteeringInput {
     omnesagent_runtime::agent::SteeringInput::new(content).with_ingress(omnesagent_api::ingress::IngressContext {
@@ -564,11 +591,15 @@ async fn handle_socket(
     let (approval_event_tx, mut approval_event_rx) =
         tokio::sync::mpsc::channel::<omnesagent_api::agent::TurnEvent>(8);
     let pending_approvals: PendingApprovals = new_pending_approvals();
-    let approval_channel = Arc::new(WsApprovalChannel::new(
-        approval_event_tx.clone(),
-        pending_approvals.clone(),
-        Duration::from_secs(WS_APPROVAL_TIMEOUT_SECS),
-    ));
+    let pending_ask_users: PendingAskUsers = new_pending_ask_users();
+    let approval_channel = Arc::new(
+        WsApprovalChannel::new(
+            approval_event_tx.clone(),
+            pending_approvals.clone(),
+            Duration::from_secs(WS_APPROVAL_TIMEOUT_SECS),
+        )
+        .with_ask_users(pending_ask_users.clone()),
+    );
     agent
         .channel_handles()
         .register_channel(WS_CHANNEL_KEY, approval_channel.clone());
@@ -630,6 +661,7 @@ async fn handle_socket(
                         &mut receiver,
                         &mut approval_event_rx,
                         &pending_approvals,
+                        &pending_ask_users,
                         &mut ping_interval,
                         &ws_memory,
                         &content,
@@ -804,6 +836,7 @@ async fn handle_socket(
                     &mut receiver,
                     &mut approval_event_rx,
                     &pending_approvals,
+                    &pending_ask_users,
                     &mut ping_interval,
                     &ws_memory,
                     &content,
@@ -849,6 +882,18 @@ async fn handle_socket(
                         }
                         frame
                     }
+                    omnesagent_api::agent::TurnEvent::AskUser {
+                        request_id,
+                        prompt,
+                        options,
+                        timeout_secs,
+                    } => serde_json::json!({
+                        "type": "ask_user",
+                        "request_id": request_id,
+                        "prompt": prompt,
+                        "options": options,
+                        "timeout_secs": timeout_secs,
+                    }),
                     other => {
                         ::omnesagent_log::record!(WARN, ::omnesagent_log::Event::new(module_path!(), ::omnesagent_log::Action::Note).with_outcome(::omnesagent_log::EventOutcome::Unknown).with_attrs(::serde_json::json!({"kind": format!("{:?}", other)})), "non-ApprovalRequest event leaked into approval channel");
                         continue;
@@ -1059,6 +1104,7 @@ async fn process_chat_message(
     receiver: &mut futures_util::stream::SplitStream<WebSocket>,
     approval_event_rx: &mut tokio::sync::mpsc::Receiver<omnesagent_api::agent::TurnEvent>,
     pending_approvals: &PendingApprovals,
+    pending_ask_users: &PendingAskUsers,
     ping_interval: &mut Option<tokio::time::Interval>,
     ws_memory: &Option<Arc<dyn omnesagent_memory::Memory>>,
     content: &str,
@@ -1290,6 +1336,25 @@ async fn process_chat_message(
                                 }
                             }
                         }
+                        Some("ask_user_response") => {
+                            let request_id = parsed["request_id"].as_str().unwrap_or("");
+                            if request_id.is_empty() {
+                                continue;
+                            }
+                            let dismissed = parsed["dismissed"].as_bool().unwrap_or(false);
+                            let answer = if dismissed {
+                                None
+                            } else {
+                                parsed["answer"]
+                                    .as_str()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                    .map(ToString::to_string)
+                            };
+                            if let Some(tx) = pending_ask_users.lock().remove(request_id) {
+                                let _ = tx.send(answer);
+                            }
+                        }
                         Some("voice_barge_in") => {
                             cancel_token.cancel();
                             let barge_frame = serde_json::json!({
@@ -1304,24 +1369,42 @@ async fn process_chat_message(
                 }
                 approval = approval_event_rx.recv() => {
                     let Some(event) = approval else { continue };
-                    if let TurnEvent::ApprovalRequest {
-                        request_id,
-                        tool_name,
-                        arguments_summary,
-                        arguments,
-                        timeout_secs,
-                    } = event {
-                        let mut frame = serde_json::json!({
-                            "type": "approval_request",
-                            "request_id": request_id,
-                            "tool": tool_name,
-                            "arguments_summary": arguments_summary,
-                            "timeout_secs": timeout_secs,
-                        });
-                        if let Some(args) = arguments {
-                            frame["arguments"] = args;
+                    match event {
+                        TurnEvent::ApprovalRequest {
+                            request_id,
+                            tool_name,
+                            arguments_summary,
+                            arguments,
+                            timeout_secs,
+                        } => {
+                            let mut frame = serde_json::json!({
+                                "type": "approval_request",
+                                "request_id": request_id,
+                                "tool": tool_name,
+                                "arguments_summary": arguments_summary,
+                                "timeout_secs": timeout_secs,
+                            });
+                            if let Some(args) = arguments {
+                                frame["arguments"] = args;
+                            }
+                            let _ = sender.send(Message::Text(frame.to_string().into())).await;
                         }
-                        let _ = sender.send(Message::Text(frame.to_string().into())).await;
+                        TurnEvent::AskUser {
+                            request_id,
+                            prompt,
+                            options,
+                            timeout_secs,
+                        } => {
+                            let frame = serde_json::json!({
+                                "type": "ask_user",
+                                "request_id": request_id,
+                                "prompt": prompt,
+                                "options": options,
+                                "timeout_secs": timeout_secs,
+                            });
+                            let _ = sender.send(Message::Text(frame.to_string().into())).await;
+                        }
+                        _ => {}
                     }
                 }
                 _ = tick_websocket_ping(ping_interval) => {
@@ -1391,6 +1474,18 @@ async fn process_chat_message(
                             }
                             frame
                         }
+                        TurnEvent::AskUser {
+                            request_id,
+                            prompt,
+                            options,
+                            timeout_secs,
+                        } => serde_json::json!({
+                            "type": "ask_user",
+                            "request_id": request_id,
+                            "prompt": prompt,
+                            "options": options,
+                            "timeout_secs": timeout_secs,
+                        }),
                         TurnEvent::HistoryTrimmed {
                             dropped_messages,
                             kept_turns,
@@ -1598,6 +1693,19 @@ async fn process_chat_message(
         Ok(outcome) => {
             if let Some(ref backend) = state.session_backend {
                 persist_conversation_messages(backend.as_ref(), session_key, &outcome.new_messages);
+            }
+
+            // Emit a concise auto-generated session title after the exchange (#13174).
+            let derived_title = derive_session_title(content);
+            if !derived_title.is_empty() {
+                let title_frame = serde_json::json!({
+                    "type": "session_title_updated",
+                    "session_id": session_id,
+                    "title": derived_title,
+                });
+                let _ = sender
+                    .send(Message::Text(title_frame.to_string().into()))
+                    .await;
             }
 
             // Fire-and-forget memory consolidation so facts from WS sessions

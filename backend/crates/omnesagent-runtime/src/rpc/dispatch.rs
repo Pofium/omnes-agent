@@ -5536,6 +5536,7 @@ fn notification_for_turn_event(
             arguments_summary: arguments_summary.clone(),
             timeout_secs: *timeout_secs,
         },
+        TurnEvent::AskUser { .. } => return None,
         TurnEvent::HistoryTrimmed {
             dropped_messages,
             kept_turns,

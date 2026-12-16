@@ -100,6 +100,18 @@ sealed class GatewayFrame {
               : null,
           timeoutSecs: json['timeout_secs'] as int?,
         );
+      case 'ask_user':
+        return AskUserFrame(
+          requestId: json['request_id'] as String? ?? '',
+          prompt: json['prompt'] as String? ?? '',
+          options: (json['options'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+          timeoutSecs: json['timeout_secs'] as int?,
+        );
+      case 'session_title_updated':
+        return SessionTitleUpdatedFrame(
+          sessionId: json['session_id'] as String? ?? '',
+          title: json['title'] as String? ?? '',
+        );
       case 'session_meta':
         return SessionMetaFrame(
           mode: json['mode'] as String? ?? 'chat',
@@ -243,6 +255,32 @@ class ApprovalRequestFrame extends GatewayFrame {
     this.arguments,
     this.timeoutSecs,
   }) : super('approval_request');
+}
+
+/// Interactive question/escalation prompt awaiting an operator response (#12886).
+class AskUserFrame extends GatewayFrame {
+  final String requestId;
+  final String prompt;
+  final List<String> options;
+  final int? timeoutSecs;
+
+  const AskUserFrame({
+    required this.requestId,
+    required this.prompt,
+    this.options = const [],
+    this.timeoutSecs,
+  }) : super('ask_user');
+}
+
+/// Emitted when the gateway generates or updates a conversation title (#13174).
+class SessionTitleUpdatedFrame extends GatewayFrame {
+  final String sessionId;
+  final String title;
+
+  const SessionTitleUpdatedFrame({
+    required this.sessionId,
+    required this.title,
+  }) : super('session_title_updated');
 }
 
 /// Metadata describing the session profile (mode, UI flags, auto-continue).

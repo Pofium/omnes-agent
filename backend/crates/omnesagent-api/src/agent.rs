@@ -106,6 +106,13 @@ pub enum TurnEvent {
         /// How long the channel will wait before auto-denying.
         timeout_secs: u64,
     },
+    /// Interactive question/escalation prompt awaiting an operator response over WS (#12886).
+    AskUser {
+        request_id: String,
+        prompt: String,
+        options: Vec<String>,
+        timeout_secs: u64,
+    },
     /// Older whole turns were dropped to fit either the context token budget or
     /// the configured message limit. Surfaces a user-visible "context was cut
     /// here" marker so trimming is never silent. Emitted whenever a trim occurs.

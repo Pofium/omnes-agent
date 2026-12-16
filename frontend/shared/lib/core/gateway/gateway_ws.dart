@@ -163,6 +163,23 @@ class GatewayWsClient {
     return true;
   }
 
+  /// Sends operator answer or dismissal for an interactive `ask_user` prompt (#12886, #11815).
+  bool sendAskUserResponse(
+    String requestId, {
+    String? answer,
+    bool dismissed = false,
+  }) {
+    if (!isConnected) return false;
+    final payload = jsonEncode({
+      'type': 'ask_user_response',
+      'request_id': requestId,
+      'answer': dismissed ? null : answer,
+      'dismissed': dismissed,
+    });
+    _channel!.sink.add(payload);
+    return true;
+  }
+
   void _scheduleReconnect() {
     if (_intentionallyClosed) return;
     _cancelReconnect();

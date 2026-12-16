@@ -75,6 +75,10 @@ class WorkspaceStreamCoordinator {
     _wsClient?.sendApprovalResponse(requestId, decision);
   }
 
+  void sendAskUserResponse(String requestId, {String? answer, bool dismissed = false}) {
+    _wsClient?.sendAskUserResponse(requestId, answer: answer, dismissed: dismissed);
+  }
+
   /// Subscribes to global Server-Sent Events stream from the Gateway.
   void startSse() {
     try {

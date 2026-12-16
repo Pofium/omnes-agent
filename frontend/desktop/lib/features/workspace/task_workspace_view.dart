@@ -2326,6 +2326,7 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
           children: [
             _buildBudgetWarningBanner(),
             _buildApprovalsBanner(),
+            _buildQuestionsBanner(),
             _buildComposerCard(isHero: false),
           ],
         ),
@@ -2386,6 +2387,97 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
               ),
             ],
           ),
+        ),
+      );
+    });
+  }
+
+  Widget _buildQuestionsBanner() {
+    return Obx(() {
+      final questions = widget.controller.pendingQuestions;
+      if (questions.isEmpty) return const SizedBox.shrink();
+
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: List.generate(questions.length, (idx) {
+            final q = questions[idx];
+            final prompt = q['prompt']?.toString() ?? '';
+            final rawOptions = q['options'];
+            final options = rawOptions is List
+                ? rawOptions.map((e) => e.toString()).toList()
+                : <String>[];
+            final timeout = q['timeout_secs'];
+
+            return Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: DesktopTheme.bgSurfaceElevated,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: DesktopTheme.accentCyan.withOpacity(0.6), width: 1.2),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        DesktopI18n.tr('Вопрос от агента:', 'Agent question:'),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: DesktopTheme.accentCyan,
+                        ),
+                      ),
+                      if (timeout != null) ...[
+                        const Spacer(),
+                        Text(
+                          '${timeout}s',
+                          style: TextStyle(fontSize: 11, color: DesktopTheme.textMuted),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    prompt,
+                    style: TextStyle(fontSize: 13, color: DesktopTheme.textPrimary),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final opt in options)
+                        ElevatedButton(
+                          onPressed: () => widget.controller.answerQuestion(idx, opt),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: DesktopTheme.accentCyan,
+                            foregroundColor: Colors.black,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          ),
+                          child: Text(opt, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        ),
+                      OutlinedButton(
+                        onPressed: () => widget.controller.dismissQuestion(idx),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: DesktopTheme.textSecondary,
+                          side: BorderSide(color: DesktopTheme.borderSubtle),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        ),
+                        child: Text(
+                          DesktopI18n.tr('Отмена', 'Dismiss'),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }),
         ),
       );
     });
