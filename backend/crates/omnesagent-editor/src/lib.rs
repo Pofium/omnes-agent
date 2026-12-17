@@ -12,13 +12,20 @@
 //! render plan, atomic save, and the buffer registry with per-buffer event
 //! broadcast. See `BACKEND_SPEC.md` §9.2 for the normative model.
 
+pub mod backups;
+pub mod brackets;
 pub mod buffer;
+pub mod bulk_edit;
 pub mod coords;
+pub mod diff;
 pub mod display_map;
 pub mod error;
 pub mod highlight;
 pub mod language;
+pub mod lsp;
+pub mod search;
 pub mod service;
+pub mod watcher;
 
 pub use buffer::{
     ApplyOutcome, EditOp, EditorBuffer, EditorPos, FoldInfo, FoldOp, InvalInfo, RowData, RowsPage,
