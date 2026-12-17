@@ -32,6 +32,8 @@ export 'model/notification_model/notification_model.dart';
 export 'model/schedule/schedule_model.dart';
 export 'model/workspace_entry.dart';
 export 'model/session_info.dart';
+export 'model/subagent_status.dart';
+export 'model/system_one_state.dart';
 export 'model/permission_mode.dart';
 export 'model/goal_status.dart';
 export 'model/diff_badge_info.dart';

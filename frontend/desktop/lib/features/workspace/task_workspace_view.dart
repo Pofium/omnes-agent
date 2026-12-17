@@ -2021,13 +2021,17 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
             ),
           ),
 
-          // Context Budget Gauge Bar
+          // Context Budget Gauge Bar (tap to open ContextBreakdownPopover)
           Obx(() {
             final budget = widget.controller.currentContextBudget.value;
             if (budget == null) return const SizedBox.shrink();
             return Padding(
               padding: const EdgeInsets.only(left: 14, right: 14, top: 6),
-              child: ContextBudgetBar(budget: budget),
+              child: InkWell(
+                onTap: () => _showContextBreakdownPopover(context, budget),
+                borderRadius: BorderRadius.circular(6),
+                child: ContextBudgetBar(budget: budget),
+              ),
             );
           }),
 
@@ -2111,6 +2115,9 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
               ),
             );
           }),
+
+          // 2.0 RateLimitWatchdog card on HTTP 429
+          _buildRateLimitWatchdogCard(),
 
           // 2.1 Pending Queued Prompt Bar if any
           _buildQueuedPromptBar(),
@@ -5713,6 +5720,116 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
     });
   }
 
+  /// Displays HTTP 429 RateLimitWatchdog card with dismiss and settings shortcut.
+  Widget _buildRateLimitWatchdogCard() {
+    return Obx(() {
+      if (!widget.controller.rateLimitActive.value) {
+        return const SizedBox.shrink();
+      }
+      final prov = widget.controller.rateLimitProvider.value;
+      return Container(
+        margin: const EdgeInsets.fromLTRB(14, 6, 14, 4),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: DesktopTheme.statusWarning.withOpacity(0.12),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: DesktopTheme.statusWarning.withOpacity(0.5)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.speed_outlined, size: 15, color: DesktopTheme.statusWarning),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                DesktopI18n.tr(
+                  'RateLimitWatchdog (HTTP 429): превышена квота провайдера "$prov". Повторите позже или переключите провайдер.',
+                  'RateLimitWatchdog (HTTP 429): provider "$prov" quota reached. Retry later or switch provider.',
+                ),
+                style: TextStyle(fontSize: 11.5, color: DesktopTheme.textPrimary),
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              onPressed: () => widget.onOpenSettings?.call(),
+              child: Text(
+                DesktopI18n.tr('Провайдеры', 'Providers'),
+                style: const TextStyle(fontSize: 11, color: DesktopTheme.accentBrand),
+              ),
+            ),
+            IconButton(
+              icon: Icon(Icons.close, size: 14, color: DesktopTheme.textMuted),
+              onPressed: widget.controller.dismissRateLimitWatchdog,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+            ),
+          ],
+        ),
+      );
+    });
+  }
+
+  /// Opens ContextBreakdownPopover showing token breakdown across prompt components.
+  void _showContextBreakdownPopover(BuildContext ctx, ContextBudgetSnapshot budget) {
+    Widget row(String label, int tokens) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(label, style: TextStyle(fontSize: 12, color: DesktopTheme.textSecondary)),
+            Text(
+              '$tokens',
+              style: TextStyle(
+                fontSize: 12,
+                fontFamily: DesktopTheme.fontMono,
+                fontWeight: FontWeight.w600,
+                color: DesktopTheme.textPrimary,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    showDialog<void>(
+      context: ctx,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: DesktopTheme.bgSurface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: DesktopTheme.borderSubtle),
+        ),
+        title: Text(
+          DesktopI18n.tr('Детализация контекстного бюджета', 'Context Budget Breakdown'),
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: DesktopTheme.textPrimary),
+        ),
+        content: SizedBox(
+          width: 320,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              row('System prompt', budget.systemTokens),
+              row('KAG / AST', budget.kagAstTokens),
+              row('Memory (ob2h)', budget.memoryTokens),
+              row('Dialog history', budget.dialogHistoryTokens),
+              row('Tool outputs', budget.toolOutputsTokens),
+              Divider(color: DesktopTheme.borderSubtle),
+              row('Compression saved', budget.compressionSavedTokens),
+              row('Total used', budget.totalUsedTokens),
+              row('Window limit', budget.maxWindowTokens),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: Text(DesktopI18n.tr('Закрыть', 'Close'), style: const TextStyle(color: DesktopTheme.accentBrand)),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildQueuedPromptBar() {
     return Obx(() {
       final queued = widget.controller.queuedPrompt.value;
@@ -5794,6 +5911,40 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
                       Text(
                         DesktopI18n.tr('Исправить', 'Edit'),
                         style: TextStyle(fontSize: 11, color: DesktopTheme.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Tooltip(
+              message: DesktopI18n.tr(
+                'Внедрить уточнение в текущий шаг без полной отмены',
+                'Inject clarification into active turn without aborting',
+              ),
+              child: InkWell(
+                onTap: widget.controller.steerQueuedPrompt,
+                borderRadius: BorderRadius.circular(4),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: DesktopTheme.bgSurfaceElevated,
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: DesktopTheme.borderMedium, width: 0.8),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.alt_route, size: 12, color: DesktopTheme.textPrimary),
+                      const SizedBox(width: 3),
+                      Text(
+                        DesktopI18n.tr('Уточнить шаг', 'Steer Current Step'),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: DesktopTheme.textPrimary,
+                        ),
                       ),
                     ],
                   ),

@@ -370,6 +370,22 @@ class GatewayHttpClient {
     }
   }
 
+  /// Updates System One (Laya) configuration toggles via POST /api/v1/s1/config.
+  Future<Map<String, dynamic>?> updateS1Config(Map<String, dynamic> payload) async {
+    try {
+      final base = GatewayConfig.getBaseUrl();
+      final uri = Uri.parse('$base/api/v1/s1/config');
+      final headers = await _authHeaders();
+      final res = await _client
+          .post(uri, headers: headers, body: jsonEncode(payload))
+          .timeout(const Duration(seconds: 10));
+      if (res.statusCode == 200) {
+        return _decodeBody(res) as Map<String, dynamic>;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   /// Fetches model providers catalog via GET /api/v1/providers.
   Future<Map<String, dynamic>?> getModelProviders() async {
     try {

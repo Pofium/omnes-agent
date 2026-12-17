@@ -1970,6 +1970,7 @@ pub async fn run_gateway(
         .route("/api/v1/ast/reindex", post(api::handle_api_ast_reindex))
         .route("/api/v1/s1/status", get(api::handle_api_s1_status))
         .route("/api/v1/s1/download", post(api::handle_api_s1_download))
+        .route("/api/v1/s1/config", post(api::handle_api_s1_config))
         // ── Editor API (BACKEND_SPEC §3.2/§9; phases F0+ of
         //    PLAN_FILE_EDITOR_ZED) ──
         .route(

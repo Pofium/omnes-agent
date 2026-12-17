@@ -134,6 +134,28 @@ sealed class GatewayFrame {
           completedSteps: json['completed_steps'] as int? ?? 0,
           totalSteps: json['total_steps'] as int? ?? 0,
         );
+      case 's1_download_progress':
+        return S1EventFrame(
+          status: json['status'] as String? ?? 'downloading',
+          ready: json['ready'] as bool? ?? false,
+          model: json['model'] as String?,
+          downloadProgress: (json['progress'] as num?)?.toDouble() ??
+              (json['download_progress'] as num?)?.toDouble(),
+          payload: json,
+        );
+      case 'subagent_spawn':
+        return SubagentSpawnFrame(
+          sessionId: json['session_id'] as String? ?? '',
+          parentId: json['parent_id'] as String? ?? '',
+          role: json['role'] as String? ?? 'subagent',
+          title: json['title'] as String?,
+        );
+      case 'subagent_status_changed':
+        return SubagentStatusChangedFrame(
+          sessionId: json['session_id'] as String? ?? '',
+          parentId: json['parent_id'] as String?,
+          status: json['status'] as String? ?? 'working',
+        );
       case 'session_start':
       case 'connected':
         return ConnectedFrame(
@@ -362,5 +384,31 @@ class S1EventFrame extends GatewayFrame {
     this.downloadProgress,
     this.payload = const {},
   }) : super('s1_event');
+}
+
+/// Emitted when a parent turn spawns a child sub-agent session.
+class SubagentSpawnFrame extends GatewayFrame {
+  final String sessionId;
+  final String parentId;
+  final String role;
+  final String? title;
+  const SubagentSpawnFrame({
+    required this.sessionId,
+    required this.parentId,
+    required this.role,
+    this.title,
+  }) : super('subagent_spawn');
+}
+
+/// Emitted when a child sub-agent transitions lifecycle status.
+class SubagentStatusChangedFrame extends GatewayFrame {
+  final String sessionId;
+  final String? parentId;
+  final String status;
+  const SubagentStatusChangedFrame({
+    required this.sessionId,
+    this.parentId,
+    required this.status,
+  }) : super('subagent_status_changed');
 }
 

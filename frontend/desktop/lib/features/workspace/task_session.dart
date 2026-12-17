@@ -21,6 +21,8 @@ class TaskSession {
   int deletions;
   bool hasGitRepo;
   bool isCustomNamed;
+  String? parentId;
+  SubAgentStatus? subAgentStatus;
 
   TaskSession({
     required this.id,
@@ -42,6 +44,8 @@ class TaskSession {
     this.deletions = 0,
     this.hasGitRepo = false,
     this.isCustomNamed = false,
+    this.parentId,
+    this.subAgentStatus,
   })  : messages = messages ?? [],
         runTimelineSteps = runTimelineSteps ?? [];
 }

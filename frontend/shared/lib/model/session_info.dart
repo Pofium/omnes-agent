@@ -1,5 +1,7 @@
 // Models for Gateway Sessions and History Messages
 
+import 'subagent_status.dart';
+
 class SessionInfo {
   final String sessionId;
   final String agentAlias;
@@ -9,6 +11,8 @@ class SessionInfo {
   final DateTime createdAt;
   final DateTime lastActivity;
   final int messageCount;
+  final String? parentId;
+  final SubAgentStatus? subAgentStatus;
 
   SessionInfo({
     required this.sessionId,
@@ -19,6 +23,8 @@ class SessionInfo {
     required this.createdAt,
     required this.lastActivity,
     required this.messageCount,
+    this.parentId,
+    this.subAgentStatus,
   });
 
   String get formattedLastActivity {
@@ -53,6 +59,10 @@ class SessionInfo {
       createdAt: parseDate(json['created_at']),
       lastActivity: parseDate(json['last_activity']),
       messageCount: json['message_count'] as int? ?? 0,
+      parentId: json['parent_id'] as String? ?? json['parentId'] as String?,
+      subAgentStatus: SubAgentStatus.tryParse(
+        json['subagent_status'] as String? ?? json['subAgentStatus'] as String?,
+      ),
     );
   }
 }

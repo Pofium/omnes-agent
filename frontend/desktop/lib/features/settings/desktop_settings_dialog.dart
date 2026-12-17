@@ -1211,6 +1211,7 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
                         const SizedBox(height: 16),
                         _buildSectionHeader(DesktopI18n.tr('Память и система', 'Memory & System')),
                         _buildNavItem('memory', DesktopI18n.memoryAst, Icons.shield_outlined),
+                        _buildNavItem('system_one', 'System One (Laya)', Icons.bolt_outlined),
                         _buildNavItem('cron', 'Расписание Cron', Icons.schedule),
                         _buildNavItem('stats', DesktopI18n.usageStats, Icons.bar_chart),
                         _buildNavItem('nodes', 'Сеть нод и пиры', Icons.hub),
@@ -1359,6 +1360,8 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
         return 'Сеть нод и распределённые пиры (Node Discovery)';
       case 'memory':
         return DesktopI18n.memoryAst;
+      case 'system_one':
+        return 'System One (Laya Local Inference)';
       case 'stats':
         return DesktopI18n.usageStats;
       case 'cron':
@@ -1453,6 +1456,8 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
         return _buildNodesSection();
       case 'memory':
         return _buildMemoryAstSection();
+      case 'system_one':
+        return _buildSystemOneSection();
       case 'stats':
         return _buildUsageStatsSection();
       case 'cron':
@@ -1618,6 +1623,27 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
                 ),
               ],
             ),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Minimize to tray on close
+        _buildSettingCard(
+          title: DesktopI18n.tr('Режим Vim в поле ввода (опционально)', 'Prompt Vim Mode (optional)'),
+          subtitle: DesktopI18n.tr(
+            'Включает навигацию и команды в стиле Vim в поле ввода промпта.',
+            'Enables Vim-style keybindings in the prompt composer input.',
+          ),
+          control: Switch(
+            value: _storage.read<bool>('composer_vim_mode') ?? false,
+            activeColor: DesktopTheme.accentBrand,
+            onChanged: (val) {
+              _storage.write('composer_vim_mode', val);
+              if (Get.isRegistered<DesktopTaskWorkspaceController>()) {
+                Get.find<DesktopTaskWorkspaceController>().vimModeEnabled.value = val;
+              }
+              setState(() {});
+            },
           ),
         ),
         const SizedBox(height: 16),
@@ -2582,6 +2608,93 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
           }),
       ],
     );
+  }
+
+  // ========================================================
+  // SECTION: SYSTEM ONE (LAYA LOCAL INFERENCE)
+  // ========================================================
+  Widget _buildSystemOneSection() {
+    final ctrl = Get.isRegistered<DesktopTaskWorkspaceController>()
+        ? Get.find<DesktopTaskWorkspaceController>()
+        : null;
+    if (ctrl != null && ctrl.systemOneState.value.status == 'idle') {
+      ctrl.refreshSystemOneStatus();
+    }
+
+    return Obx(() {
+      final s1 = ctrl?.systemOneState.value ?? const SystemOneState();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildSettingCard(
+            title: 'System One (Laya)',
+            subtitle: DesktopI18n.tr(
+              'Локальный быстрый слой классификации интентов, реранкинга памяти и компактификации без обращения к облачным LLM.',
+              'Local fast layer for intent classification, memory reranking, and compaction without cloud LLM calls.',
+            ),
+            control: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: (s1.ready ? DesktopTheme.statusSuccess : DesktopTheme.textMuted).withOpacity(0.14),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: (s1.ready ? DesktopTheme.statusSuccess : DesktopTheme.borderSubtle),
+                    ),
+                  ),
+                  child: Text(
+                    '${s1.provider} · ${s1.status}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontFamily: DesktopTheme.fontMono,
+                      color: s1.ready ? DesktopTheme.statusSuccess : DesktopTheme.textPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  onPressed: ctrl == null ? null : () => ctrl.startSystemOneDownload(),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: DesktopTheme.btnPrimaryBg,
+                    foregroundColor: DesktopTheme.btnPrimaryFg,
+                  ),
+                  child: Text(
+                    DesktopI18n.tr('Загрузить веса', 'Download weights'),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (s1.status == 'downloading') ...[
+            const SizedBox(height: 10),
+            LinearProgressIndicator(
+              value: s1.progress.clamp(0.0, 1.0),
+              color: DesktopTheme.accentBrand,
+              backgroundColor: DesktopTheme.borderSubtle,
+            ),
+          ],
+          const SizedBox(height: 14),
+          for (final entry in s1.moduleToggles.entries) ...[
+            _buildSettingCard(
+              title: 'S1: ${entry.key}',
+              subtitle: DesktopI18n.tr(
+                'Включить локальный модуль ${entry.key} в конвейере System One.',
+                'Enable local ${entry.key} module in System One pipeline.',
+              ),
+              control: Switch(
+                value: entry.value,
+                activeColor: DesktopTheme.accentBrand,
+                onChanged: ctrl == null ? null : (val) => ctrl.updateSystemOneToggle(entry.key, val),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+        ],
+      );
+    });
   }
 
   // ========================================================

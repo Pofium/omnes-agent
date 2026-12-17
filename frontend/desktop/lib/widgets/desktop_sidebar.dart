@@ -10,9 +10,9 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
+import 'package:omnes_shared/omnes_shared.dart';
 import 'package:path/path.dart' as p;
 import 'package:universal_io/io.dart' as universal_io;
-import '../features/onboarding/user_onboarding_dialog.dart';
 import '../features/workspace/task_workspace_controller.dart';
 import '../theme/desktop_theme.dart';
 import '../utils/desktop_i18n.dart';
@@ -1510,6 +1510,26 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
   Widget _buildSessionRow(TaskSession session, String parentContext) {
     final workspaceCtrl = Get.find<DesktopTaskWorkspaceController>();
     final isSelected = workspaceCtrl.activeSessionId.value == session.id;
+    final isChildSubagent = session.parentId != null && session.parentId!.isNotEmpty;
+
+    Color? subagentColor;
+    switch (session.subAgentStatus) {
+      case SubAgentStatus.working:
+        subagentColor = DesktopTheme.accentBrand;
+        break;
+      case SubAgentStatus.waitingInput:
+        subagentColor = DesktopTheme.statusWarning;
+        break;
+      case SubAgentStatus.completed:
+        subagentColor = DesktopTheme.statusSuccess;
+        break;
+      case SubAgentStatus.failed:
+        subagentColor = DesktopTheme.statusError;
+        break;
+      case null:
+        subagentColor = null;
+        break;
+    }
 
     return InkWell(
       onTap: () {
@@ -1518,7 +1538,7 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
       onSecondaryTapDown: (details) => _showSessionContextMenu(context, details.globalPosition, session),
       borderRadius: BorderRadius.circular(6),
       child: Container(
-        margin: const EdgeInsets.only(bottom: 1, left: 16, right: 4),
+        margin: EdgeInsets.only(bottom: 1, left: isChildSubagent ? 30 : 16, right: 4),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         decoration: BoxDecoration(
           color: isSelected
@@ -1530,10 +1550,18 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
         child: Row(
           children: [
             Icon(
-              Icons.chat_bubble_outline,
+              isChildSubagent ? Icons.subdirectory_arrow_right : Icons.chat_bubble_outline,
               size: 11,
-              color: isSelected ? DesktopTheme.accentBrand : DesktopTheme.textMuted,
+              color: subagentColor ?? (isSelected ? DesktopTheme.accentBrand : DesktopTheme.textMuted),
             ),
+            if (subagentColor != null) ...[
+              const SizedBox(width: 5),
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(color: subagentColor, shape: BoxShape.circle),
+              ),
+            ],
             const SizedBox(width: 8),
             Expanded(
               child: Text(

@@ -79,6 +79,11 @@ class WorkspaceStreamCoordinator {
     _wsClient?.sendAskUserResponse(requestId, answer: answer, dismissed: dismissed);
   }
 
+  /// Sends a mid-turn steering clarification without aborting the active run.
+  bool sendSteer(String message) {
+    return _wsClient?.sendSteer(message) ?? false;
+  }
+
   /// Subscribes to global Server-Sent Events stream from the Gateway.
   void startSse() {
     try {
