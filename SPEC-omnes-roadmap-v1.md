@@ -1,9 +1,9 @@
 # Spec: Единая дорожная карта OmnesAgent (E2E Agent Driver + Оставшиеся модули) — V1
 
-- **Статус:** `proposed` (ожидает утверждения владельцем перед переходом к фазе планирования и реализации)
+- **Статус:** `approved` (утверждено владельцем 2026-12-17; реализация на ветке `feat/omnes-roadmap-v1`)
 - **Дата:** 2026-12-17
-- **Ветка разработки:** `feat/synergies-i9-i12` (или новая `feat/omnes-roadmap-v1` от неё после утверждения)
-- **Связанные записи `ob2h`:** `omnes.specs.roadmap_v1_proposed_2026_12_17`, `omnes.arch.single_operator_only`
+- **Ветка разработки:** `feat/omnes-roadmap-v1`
+- **Связанные записи `ob2h`:** `omnes.specs.roadmap_v1_approved_2026_12_17`, `omnes.research.rscode_borrow_2026_12_17`, `omnes.arch.single_operator_only`
 - **Родительские незавершённые спеки (оставлены как детальные референсы до закрытия соответствующих модулей):**
   - [PLAN.md](PLAN.md) — 39/54 закрыто, 15 оставшихся пунктов перенесены в модуль `desktop-ui-s1`
   - [PLAN_FILE_EDITOR_ZED.md](PLAN_FILE_EDITOR_ZED.md) — Ф0–Ф2 закрыты (`omnesagent-editor`), Ф3–Ф8 перенесены в модуль `editor-ide-complete`
@@ -29,10 +29,10 @@
 
 | Module ID | Ответственность | Зависит от | Приоритет |
 | --- | --- | --- | --- |
-| `e2e-agent-driver` | **Вариант D:** стабильные `ValueKey` + `Semantics` в Flutter (`shared`/`desktop`/`web`), debug-only loopback Test Bridge, sandbox/mock-режим `omnesagent-gateway`, MCP-сервер `omnes-test-mcp` (Desktop + Web/Playwright) | — | **P0 (первым)** |
-| `desktop-ui-s1` | Оставшиеся 15 пунктов [PLAN.md](PLAN.md): UI управления `System One` (Laya), иерархия субагентов в сайдбаре, Sidecar-вкладки, `RateLimitWatchdog`, `Steer Current Step`, `ContextBreakdownPopover` | `e2e-agent-driver` | **P1** |
-| `editor-ide-complete` | Оставшиеся фазы Ф3–Ф8 [PLAN_FILE_EDITOR_ZED.md](PLAN_FILE_EDITOR_ZED.md): файловые операции и консистентность, Git в редакторе, LSP, навигация/поиск/символы, совместная работа с агентом, полировка | `e2e-agent-driver` | **P2** |
-| `windows-installer` | Сборка и упаковка Windows-установщика `OmnesAgent-Setup-x64.exe` (Inno Setup + иконки + автозапуск + деинсталлятор) по [PLAN_WINDOWS_INSTALLER.md](PLAN_WINDOWS_INSTALLER.md) | `desktop-ui-s1`, `editor-ide-complete` | **P2** |
+| `e2e-agent-driver` | **Вариант D (Rust):** сквозные lints/dev-speed (`R1`), стабильные `ValueKey` + `Semantics` (`shared`/`desktop`/`web`), debug-only loopback Test Bridge, sandbox/mock-режим `omnesagent-gateway`, Rust MCP-сервер `omnesagent-test-mcp` с `pixeldiff` и step-сценариями (`R2`) | — | **P0 (первым)** |
+| `desktop-ui-s1` | Оставшиеся 15 пунктов [PLAN.md](PLAN.md): UI управления `System One` (Laya), иерархия субагентов в сайдбаре, Sidecar-вкладки, `RateLimitWatchdog`, `Steer Current Step`, `ContextBreakdownPopover` + `R7` (OSC shell integration / ConPTY 200ms exit drain для терминала) | `e2e-agent-driver` | **P1** |
+| `editor-ide-complete` | Оставшиеся фазы Ф3–Ф8 [PLAN_FILE_EDITOR_ZED.md](PLAN_FILE_EDITOR_ZED.md) + заимствования `rscode` (`R3` WASM tree-sitter на `wasmtime 48.0.11`, `R4` `EventCoalescer` watcher, `R5` diff/unchanged_regions/brackets/search/`TextModel` `sync_with_model`, `R8` hot-exit backups + `BulkEditPreview`, `R9` atomic config write) | `e2e-agent-driver` | **P2** |
+| `windows-installer` | Сборка и упаковка Windows-установщика `OmnesAgent-Setup-x64.exe` (Inno Setup) + portable zip с SHA-256 (`R6`) по [PLAN_WINDOWS_INSTALLER.md](PLAN_WINDOWS_INSTALLER.md) | `desktop-ui-s1`, `editor-ide-complete` | **P2** |
 
 **Порядок сборки:** `e2e-agent-driver` → `desktop-ui-s1` → `editor-ide-complete` → `windows-installer`.
 
@@ -42,10 +42,11 @@
 
 - **Backend:** Rust workspace (`edition = "2024"`, `rust-version = "1.96.0"`), Tokio, Axum `0.8`, `omnesagent-gateway`, `omnesagent-runtime`, `omnesagent-s1`, `omnesagent-editor`, `omnesagent-providers`.
 - **Frontend:** Flutter (`frontend/shared`, `frontend/desktop` Windows, `frontend/web`), GetX, `GetStorage`, `flutter_svg` (`UiIcon`), `window_manager`.
-- **E2E Agent Driver (Вариант D):**
-  - Внутри Flutter: `dart:io` loopback `HttpServer` (Desktop) / JS interop + `SemanticsBinding.instance.ensureSemantics()` (Web), `RepaintBoundary` screenshot capture, `RenderBox` geometry & contrast inspector.
+- **E2E Agent Driver (Вариант D, Rust):**
+  - Внутри Flutter: `dart:io` loopback `HttpServer` (Desktop) / `SemanticsBinding.instance.ensureSemantics()` (Web), `RepaintBoundary` screenshot capture, `RenderBox` geometry & contrast inspector.
   - Внутри Backend: `--sandbox` / `OMNES_E2E_SANDBOX=1` + детерминированный `mock_replay` LLM-провайдер.
-  - Внешний MCP-сервер: `tools/omnes-test-mcp/` (Python 3.13 stdlib + MCP stdio JSON-RPC или Rust binary, управляющий процессами `omnesagent` + `omnes_desktop` / `playwright`).
+  - Внешний MCP-сервер на Rust: `backend/crates/omnesagent-test-mcp/` (stdio JSON-RPC 2.0 MCP-бинарник, управление процессами `omnesagent` + `omnes_desktop` / Web, попиксельный `pixeldiff` скриншотов и декларативные step-файлы по образцу `rscode`).
+- **Заимствования из `rokartur/rscode` (Apache-2.0):** workspace lints (`R1`), `pixeldiff` + `debug_bounds` (`R2`), WASM tree-sitter на `wasmtime 48.0.11` (`R3`), `EventCoalescer` file watcher (`R4`), `diff`/`unchanged_regions`/`brackets`/`search`/`sync_with_model` (`R5`), portable zip + SHA-256 (`R6`), terminal OSC shell integration + ConPTY exit drain (`R7`), hot-exit backups + `BulkEditPreview` (`R8`), atomic config write (`R9`).
 - **Windows Packaging:** Inno Setup 6 (`iscc.exe`), PowerShell build script.
 
 ---
@@ -69,9 +70,11 @@ Push-Location frontend\web; dart analyze lib; Pop-Location
 cargo run --offline --bin omnesagent -- gateway --port 42619 --sandbox --mock-provider
 # Desktop with Test Bridge enabled:
 Push-Location frontend\desktop; flutter run -d windows --dart-define=OMNES_TEST_BRIDGE=true --dart-define=OMNES_TEST_BRIDGE_PORT=42699 --dart-define=OMNES_GATEWAY_URL=http://127.0.0.1:42619; Pop-Location
-# E2E smoke suite via MCP/CLI runner:
-python tools/omnes-test-mcp/run_smoke.py --target desktop
-python tools/omnes-test-mcp/run_smoke.py --target web
+# E2E smoke suite via Rust MCP/CLI binary:
+cargo run --offline -p omnesagent-test-mcp -- --smoke desktop
+cargo run --offline -p omnesagent-test-mcp -- --smoke web
+# MCP stdio server mode (for IDE / harness registration):
+cargo run --offline -p omnesagent-test-mcp -- --mcp
 ```
 
 ---
@@ -83,15 +86,14 @@ backend/
   crates/
     omnesagent-gateway/    → REST/WS gateway + sandbox/mock-provider endpoints + s1/subagent events
     omnesagent-providers/  → детерминированный mock_replay провайдер для E2E (feature/env-gated)
-    omnesagent-editor/     → Ф3–Ф8 встроенного редактора (FS, Git, LSP, Search, Agent collab)
+    omnesagent-editor/     → Ф3–Ф8 встроенного редактора (FS, Git, LSP, Search, Agent collab, R3–R5, R8)
+    omnesagent-test-mcp/   → Rust MCP-сервер (stdio JSON-RPC) + pixeldiff + E2E smoke-раннер (Module 1, R2)
 frontend/
   shared/lib/              → GatewayHttpClient, GatewayWsClient, модели, UiIcon, OmnesTestKeys
   desktop/lib/             → Desktop ADE + debug-only OmnesTestBridge + System One / Sidecar / Editor UI
   web/lib/                 → Web ADE + Semantics + Playwright parity
-tools/
-  omnes-test-mcp/          → MCP-сервер и E2E smoke-раннер для IDE-агентов (Desktop + Web + Gateway)
 packaging/
-  windows/                 → Inno Setup .iss + build_installer.ps1 (Module 4)
+  windows/                 → Inno Setup .iss + build_installer.ps1 + portable zip SHA-256 (Module 4, R6)
 ```
 
 ---
@@ -121,6 +123,11 @@ abstract final class OmnesTestKeys {
 
 ### 7.1 Модуль 1: `e2e-agent-driver` (Вариант D — P0)
 
+#### 0. Сквозное усиление workspace (`R1` из `rokartur/rscode`)
+- В `backend/Cargo.toml`:
+  - Добавить `[profile.dev.package."*"] opt-level = 1` для ускорения dev-тестов (зависимости компилируются оптимизированно, крейты воркспейса — быстро на `opt-level = 0`).
+  - Добавить/усилить `[workspace.lints]` (`unsafe_op_in_unsafe_fn = "deny"`, `clippy::await_holding_lock = "deny"`, `clippy::undocumented_unsafe_blocks = "deny"`, `clippy::allow_attributes_without_reason = "deny"`, `clippy::todo = "deny"`, `clippy::unimplemented = "deny"` — с проверкой совместимости воркспейса).
+
 #### 1. Реестр `OmnesTestKeys` + `Semantics` (`frontend/shared`, `desktop`, `web`)
 - Добавить `frontend/shared/lib/core/testing/omnes_test_keys.dart` с ключами всех основных элементов: composer (ввод, отправка, `+`, режим доступа, провайдер, модель, уровень рассуждений), сайдбар (новая сессия, список сессий, настройки), заголовок (переключатель темы), диалог настроек (вкладки и контролы), баннеры `approval_request` и `ask_user`, Sidecar/Editor.
 - В `frontend/web/lib/main.dart` при `OMNES_TEST_BRIDGE=true` вызывать `SemanticsBinding.instance.ensureSemantics()`, чтобы Playwright видел все элементы по `aria-label` / `data-semantics-role`.
@@ -142,13 +149,14 @@ abstract final class OmnesTestKeys {
   - временный каталог состояния/SQLite (не трогает боевые настройки, память и ключи пользователя);
   - детерминированный провайдер `mock_replay` (отвечает по заранее заданному JSON-сценарию: обычный текст, `tool_call` с `approval_request`, интерактивный `ask_user`, симуляция `HTTP 429`, обновление заголовка сессии) — позволяет гонять E2E без расхода реальных токенов и без сети.
 
-#### 4. MCP-сервер `tools/omnes-test-mcp/` (единый интерфейс для любой IDE / харнесса)
-- Стандартный MCP-сервер (stdio JSON-RPC), регистрируемый в IDE агента.
+#### 4. Rust MCP-сервер `backend/crates/omnesagent-test-mcp/` (`R2` из `rokartur/rscode`)
+- Единый Rust-крейт и бинарник `omnesagent-test-mcp` в воркспейсе (`--mcp` режим stdio JSON-RPC 2.0 для IDE/харнесса + `--smoke <desktop|web>` CLI-режим для локальных и CI-прогонов).
+- Встроенный **pixeldiff** (попиксельное сравнение PNG-скриншотов с настраиваемым порогом) и поддержка декларативных JSON step-сценариев (`ui-steps`) по образцу `rokartur/rscode`.
 - Инструменты MCP:
   - `omnes_e2e_launch(target: "desktop" | "web", theme?: "light" | "dark", scenario?: string)` — поднимает изолированный gateway + Flutter клиент, ждёт готовности `/health`, возвращает `session_id` и порты.
   - `omnes_e2e_tap(key | text)` / `omnes_e2e_type(key, text, submit)` — взаимодействие с UI (через Test Bridge для Desktop, через Playwright/Semantics для Web).
-  - `omnes_e2e_inspect(key?)` — возвращает дерево `ValueKey`, координаты `Rect`, активные попапы и проверку, что попап не перекрывает кнопку и находится на расстоянии 4–8px.
-  - `omnes_e2e_screenshot(name)` — сохраняет PNG-скриншот для визуальной проверки агентом.
+  - `omnes_e2e_inspect(key?)` — возвращает дерево `ValueKey`, координаты `Rect` (`debug_bounds`), активные попапы и проверку, что попап не перекрывает кнопку и находится на расстоянии 4–8px.
+  - `omnes_e2e_screenshot(name, baseline_path?)` — сохраняет PNG-скриншот и при указании `baseline_path` возвращает процент попиксельного расхождения (`pixeldiff`).
   - `omnes_e2e_check_ui_health()` — проверяет 0 Flutter-ошибок, отсутствие невидимого/низкоконтрастного текста (WCAG AA) и корректность геометрии открытых оверлеев.
   - `omnes_e2e_gateway_logs(tail?)` — хвост логов Rust gateway.
   - `omnes_e2e_shutdown()` — чистое завершение обоих процессов и уборка временного sandbox-каталога.
@@ -173,25 +181,28 @@ abstract final class OmnesTestKeys {
    - Кнопка `Steer Current Step` в `_buildQueuedPromptBar` (инъекция уточнения в текущий turn без полной отмены).
    - Поповер `ContextBreakdownPopover` при клике на индикатор контекстного бюджета.
    - Опциональный тумблер `Vim Mode` в настройках поля ввода промпта (отмечен как опциональный/последний в модуле).
+4. **Встроенный терминал (`R7` из `rokartur/rscode`):**
+   - Добавить OSC-сканер shell integration (определение начала/конца команды и exit code) и надёжный 200ms drain-порядок `pty-read` → `pty-wait` в `ws_terminal.rs` / Windows ConPTY, чтобы `Exit` никогда не приходил раньше последнего чанка вывода.
 
 ---
 
 ### 7.3 Модуль 3: `editor-ide-complete` (Ф3–Ф8 [PLAN_FILE_EDITOR_ZED.md](PLAN_FILE_EDITOR_ZED.md) — P2)
 
-Поверх уже реализованных Ф0–Ф2 (`omnesagent-editor` + `/ws/editor/{buffer_id}`):
-- **Ф3:** Файловые операции (save, atomic write, reload при внешнем изменении, dirty-индикатор, защита от конфликта версий).
-- **Ф4:** Git в редакторе (gutter diff markers, inline hunk preview, revert hunk).
-- **Ф5:** LSP-интеграция (diagnostics, hover, go-to-definition, completion для Rust/Dart/TS/Python).
-- **Ф6:** Навигация, поиск по буферу/проекту, outline символов, breadcrumbs.
-- **Ф7:** Совместная работа с агентом (подсветка правок агента в реальном времени, accept/reject hunk).
-- **Ф8:** Полировка, настройки шрифта/табов/переноса строк и E2E-покрытие через `omnes-test-mcp`.
+Поверх уже реализованных Ф0–Ф2 (`omnesagent-editor` + `/ws/editor/{buffer_id}`), с учётом проверенных Apache-2.0 паттернов `rokartur/rscode` (`R3`–`R5`, `R8`–`R9`):
+- **Ф3 (`R4`, `R8`, `R9`):** Файловые операции (save, atomic write через temp+rename с сохранением симлинков `R9`, reload при внешнем изменении через `EventCoalescer` watcher `R4` с 100ms debounce на `delete` и авторестартом `notify`, dirty-индикатор, hot-exit crash-safe бэкапы несохранённых буферов `R8`).
+- **Ф4 (`R5`):** Git в редакторе (gutter diff markers, inline hunk preview, сворачивание неизменённых блоков `unchanged_regions`, revert hunk).
+- **Ф5 (`R3`):** Подсветка на WASM-грамматиках tree-sitter поверх нашего `wasmtime 48.0.11` (дисковый кэш модулей `Config::cache`, пул idle-парсеров, фоновый парсинг «latest wins» + неизменяемый `ParsedTree` по `version_id`) + LSP-интеграция (diagnostics, hover, go-to-definition, completion для Rust/Dart/TS/Python).
+- **Ф6 (`R5`):** Навигация, быстрый поиск по буферу/проекту, outline символов, breadcrumbs.
+- **Ф7 (`R5`, `R8`):** Совместная работа с агентом (разделение `TextModel` + `OpenEditor` с `sync_with_model` для курсоров/фолдов при правках агента, `BulkEditPreview` с пофайловым и похунковым accept/reject).
+- **Ф8 (`R5`):** Полировка (подсветка парных скобок `brackets`, настройки шрифта/табов/переноса строк и E2E-покрытие через `omnesagent-test-mcp`).
 
 ---
 
-### 7.4 Модуль 4: `windows-installer` ([PLAN_WINDOWS_INSTALLER.md](PLAN_WINDOWS_INSTALLER.md) — P2)
+### 7.4 Модуль 4: `windows-installer` ([PLAN_WINDOWS_INSTALLER.md](PLAN_WINDOWS_INSTALLER.md) + `R6` — P2)
 
 - Скрипт сборки release-артефактов (`omnesagent.exe` + `frontend/desktop` Windows release bundle) `packaging/windows/build_installer.ps1`.
 - Конфигурация Inno Setup `packaging/windows/omnesagent.iss` → `OmnesAgent-Setup-x64.exe` (установка без админ-прав в `%LOCALAPPDATA%`, иконка `OmnesProducts`, ярлыки, опция автозапуска, корректная деинсталляция с сохранением/удалением данных по выбору).
+- Дополнительно (`R6`): генерация portable-архива `OmnesAgent-portable-win-x64.zip` + файла контрольных сумм `SHA256SUMS.txt`.
 
 ---
 
@@ -241,8 +252,9 @@ abstract final class OmnesTestKeys {
 
 ---
 
-## 12. Open Questions (Вопросы на согласование перед стартом реализации)
+## 12. Resolved Decisions (Утверждённые решения владельца, 2026-12-17)
 
-1. **Язык реализации `tools/omnes-test-mcp/`:** Python 3.13 (быстрее разработка, stdlib + subprocess + Playwright, без лишней компиляции) или отдельный Rust-бинарник в `backend/`? *(Рекомендую Python 3.13 — минимальный оверхед и нативная интеграция с Playwright для Web).*
-2. **Порядок модулей:** подтверждаете ли порядок `e2e-agent-driver` → `desktop-ui-s1` → `editor-ide-complete` → `windows-installer`?
-3. **Ветка:** продолжаем на `feat/synergies-i9-i12` или сначала вливаем текущую ветку в `main` и начинаем `feat/omnes-roadmap-v1`?
+1. **Язык `omnesagent-test-mcp`:** **Rust** (`backend/crates/omnesagent-test-mcp/`).
+2. **Порядок модулей:** утверждён `e2e-agent-driver` → `desktop-ui-s1` → `editor-ide-complete` → `windows-installer`.
+3. **Ветка разработки:** `feat/omnes-roadmap-v1`.
+4. **Заимствования из `rokartur/rscode` (Apache-2.0):** утверждены и включены в модули **R1–R9** (workspace lints/dev-speed, `pixeldiff`/step-файлы, WASM tree-sitter на `wasmtime 48.0.11`, `EventCoalescer` watcher, diff/`unchanged_regions`/`brackets`/`search`/`sync_with_model`, portable zip + SHA-256, terminal OSC shell integration + ConPTY exit drain, hot-exit backups + `BulkEditPreview`, atomic config write).
