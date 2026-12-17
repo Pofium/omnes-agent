@@ -1,6 +1,6 @@
 # Spec: Единая дорожная карта OmnesAgent (E2E Agent Driver + Оставшиеся модули) — V1
 
-- **Статус:** `approved` (утверждено владельцем 2026-12-17; реализация на ветке `feat/omnes-roadmap-v1`)
+- **Статус:** `in-progress` — **Модуль 1 (`e2e-agent-driver`) ЗАВЕРШЁН** на ветке `feat/omnes-roadmap-v1`; следующий: **Модуль 2 (`desktop-ui-s1`)**.
 - **Дата:** 2026-12-17
 - **Ветка разработки:** `feat/omnes-roadmap-v1`
 - **Связанные записи `ob2h`:** `omnes.specs.roadmap_v1_approved_2026_12_17`, `omnes.research.rscode_borrow_2026_12_17`, `omnes.arch.single_operator_only`
@@ -29,7 +29,7 @@
 
 | Module ID | Ответственность | Зависит от | Приоритет |
 | --- | --- | --- | --- |
-| `e2e-agent-driver` | **Вариант D (Rust):** сквозные lints/dev-speed (`R1`), стабильные `ValueKey` + `Semantics` (`shared`/`desktop`/`web`), debug-only loopback Test Bridge, sandbox/mock-режим `omnesagent-gateway`, Rust MCP-сервер `omnesagent-test-mcp` с `pixeldiff` и step-сценариями (`R2`) | — | **P0 (первым)** |
+| `e2e-agent-driver` | **Вариант D (Rust):** сквозные lints/dev-speed (`R1`), стабильные `ValueKey` + `Semantics` (`shared`/`desktop`/`web`), debug-only loopback Test Bridge, sandbox/mock-режим `omnesagent-gateway`, Rust MCP-сервер `omnesagent-test-mcp` с `pixeldiff` и step-сценариями (`R2`) | — | ✅ **Завершено** |
 | `desktop-ui-s1` | Оставшиеся 15 пунктов [PLAN.md](PLAN.md): UI управления `System One` (Laya), иерархия субагентов в сайдбаре, Sidecar-вкладки, `RateLimitWatchdog`, `Steer Current Step`, `ContextBreakdownPopover` + `R7` (OSC shell integration / ConPTY 200ms exit drain для терминала) | `e2e-agent-driver` | **P1** |
 | `editor-ide-complete` | Оставшиеся фазы Ф3–Ф8 [PLAN_FILE_EDITOR_ZED.md](PLAN_FILE_EDITOR_ZED.md) + заимствования `rscode` (`R3` WASM tree-sitter на `wasmtime 48.0.11`, `R4` `EventCoalescer` watcher, `R5` diff/unchanged_regions/brackets/search/`TextModel` `sync_with_model`, `R8` hot-exit backups + `BulkEditPreview`, `R9` atomic config write) | `e2e-agent-driver` | **P2** |
 | `windows-installer` | Сборка и упаковка Windows-установщика `OmnesAgent-Setup-x64.exe` (Inno Setup) + portable zip с SHA-256 (`R6`) по [PLAN_WINDOWS_INSTALLER.md](PLAN_WINDOWS_INSTALLER.md) | `desktop-ui-s1`, `editor-ide-complete` | **P2** |

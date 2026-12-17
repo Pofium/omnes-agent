@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/omnesagent-api", "crates/omnesagent-infra", "crates/omnesagent-config", "crates/omnesagent-log", "crates/omnesagent-log/tests/fixtures/attribution-macro-support", "crates/omnesagent-log/tests/fixtures/attribution-macro-consumer", "crates/omnesagent-tls", "crates/omnesagent-relay-proto", "apps/omnesrelay", "crates/omnesagent-spawn", "crates/omnesagent-commands", "crates/omnesagent-providers", "crates/omnesagent-memory", "crates/omnesagent-kag", "crates/omnesagent-channels", "crates/omnesagent-tools", "crates/omnesagent-editor", "crates/omnesagent-sop-graph", "crates/omnesagent-runtime", "crates/omnesagent-eval", "crates/omnesagent-skill-routing", "crates/omnesagent-ralph", "apps/omnescode", "crates/omnesagent-plugins", "crates/omnesagent-plugins/tests/fixtures/channel-fixture", "crates/omnesagent-plugins/tests/fixtures/egress-fixture", "crates/omnesagent-plugins/tests/fixtures/tool-fixture", "crates/omnesagent-plugins/tests/fixtures/tool-timeout-fixture", "crates/omnesagent-plugins/tests/fixtures/tool-secret-fixture", "crates/omnesagent-gateway", "crates/omnesagent-hardware", "crates/omnesagent-tool-call-parser", "crates/omnesagent-macros", "crates/omnesagent-compression", "crates/omnesagent-s1", "tools/fill-translations", "xtask"]
+members = [".", "crates/omnesagent-api", "crates/omnesagent-infra", "crates/omnesagent-config", "crates/omnesagent-log", "crates/omnesagent-log/tests/fixtures/attribution-macro-support", "crates/omnesagent-log/tests/fixtures/attribution-macro-consumer", "crates/omnesagent-tls", "crates/omnesagent-relay-proto", "apps/omnesrelay", "crates/omnesagent-spawn", "crates/omnesagent-commands", "crates/omnesagent-providers", "crates/omnesagent-memory", "crates/omnesagent-kag", "crates/omnesagent-channels", "crates/omnesagent-tools", "crates/omnesagent-editor", "crates/omnesagent-sop-graph", "crates/omnesagent-runtime", "crates/omnesagent-eval", "crates/omnesagent-skill-routing", "crates/omnesagent-ralph", "apps/omnescode", "crates/omnesagent-plugins", "crates/omnesagent-plugins/tests/fixtures/channel-fixture", "crates/omnesagent-plugins/tests/fixtures/egress-fixture", "crates/omnesagent-plugins/tests/fixtures/tool-fixture", "crates/omnesagent-plugins/tests/fixtures/tool-timeout-fixture", "crates/omnesagent-plugins/tests/fixtures/tool-secret-fixture", "crates/omnesagent-gateway", "crates/omnesagent-hardware", "crates/omnesagent-tool-call-parser", "crates/omnesagent-macros", "crates/omnesagent-compression", "crates/omnesagent-s1", "crates/omnesagent-test-mcp", "tools/fill-translations", "xtask"]
 resolver = "2"
 # Vendored third-party crates are path dependencies, not workspace members.
 exclude = ["crates/omnesagent-editor/vendor/editor-core"]
@@ -395,6 +395,11 @@ ci-all = [
 [profile.dev]
 incremental = true
 opt-level = 0
+
+# R1 (from rokartur/rscode): optimize third-party dependencies at opt-level 1
+# while keeping workspace crates at opt-level 0 for fast incremental dev tests.
+[profile.dev.package."*"]
+opt-level = 1
 
 [profile.release]
 opt-level = "z"      # Optimize for size

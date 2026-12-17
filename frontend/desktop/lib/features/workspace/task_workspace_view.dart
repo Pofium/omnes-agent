@@ -5267,6 +5267,7 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
       builder: (btnCtx) => Tooltip(
         message: DesktopI18n.addContextTooltip,
         child: InkWell(
+          key: OmnesTestKeys.composerAddBtn,
           onTap: () async {
             final val = await _showAnchoredCyberMenu<String>(
               buttonContext: btnCtx,
@@ -5323,6 +5324,7 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
         builder: (btnCtx) => Tooltip(
           message: DesktopI18n.permissionModeTooltip,
           child: InkWell(
+            key: OmnesTestKeys.composerPermissionBtn,
             onTap: () async {
               final selected = await _showAnchoredCyberMenu<PermissionMode>(
                 buttonContext: btnCtx,
@@ -5410,6 +5412,7 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
         builder: (btnCtx) => Tooltip(
           message: hasProviders ? DesktopI18n.tr('Выбор LLM-провайдера', 'Select LLM provider') : DesktopI18n.tr('Провайдеры не настроены (нажмите для настройки)', 'Providers not configured (click to configure)'),
           child: InkWell(
+            key: OmnesTestKeys.composerProviderBtn,
             onTap: () async {
               final val = await _showAnchoredCyberMenu<String>(
                 buttonContext: btnCtx,
@@ -5551,6 +5554,7 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
         builder: (btnCtx) => Tooltip(
           message: hasConfigured ? DesktopI18n.modelTooltip : DesktopI18n.tr('Нет доступных моделей', 'No available models'),
           child: InkWell(
+            key: OmnesTestKeys.composerModelBtn,
             onTap: () async {
               final val = await _showAnchoredCyberMenu<String>(
                 buttonContext: btnCtx,
@@ -5670,6 +5674,7 @@ class _DesktopTaskWorkspaceViewState extends State<DesktopTaskWorkspaceView> {
         builder: (btnCtx) => Tooltip(
           message: DesktopI18n.thoughtLevelTooltip,
           child: InkWell(
+            key: OmnesTestKeys.composerThoughtBtn,
             onTap: () async {
               final selected = await _showAnchoredCyberMenu<String>(
                 buttonContext: btnCtx,

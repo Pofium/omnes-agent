@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
@@ -12,8 +13,14 @@ import 'features/desktop_shell.dart';
 import 'theme/desktop_theme.dart';
 import 'utils/desktop_i18n.dart';
 
+const bool _kEnableTestBridge = bool.fromEnvironment('OMNES_TEST_BRIDGE', defaultValue: false);
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (_kEnableTestBridge) {
+    // Expose full ARIA/Semantics tree for Playwright E2E automation (Module 1, Option D).
+    SemanticsBinding.instance.ensureSemantics();
+  }
   await GetStorage.init();
   DesktopI18n.init();
   Get.put(DesktopThemeController());

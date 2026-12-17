@@ -6,6 +6,7 @@ import 'package:get_storage/get_storage.dart';
 import 'package:omnes_shared/omnes_shared.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'core/testing/test_bridge.dart';
 import 'features/splash/desktop_splash_screen.dart';
 import 'theme/desktop_theme.dart';
 import 'utils/desktop_i18n.dart';
@@ -18,6 +19,9 @@ void main() async {
   final themeController = Get.put(DesktopThemeController());
 
   runApp(const OmnesDesktopApp());
+  if (kEnableOmnesTestBridge) {
+    await OmnesTestBridge.instance.start();
+  }
 
   final windowOptions = WindowOptions(
     size: const Size(1360, 860),
@@ -44,16 +48,19 @@ class OmnesDesktopApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GetMaterialApp(
-      title: 'OmnesAgent Desktop ADE',
-      debugShowCheckedModeBanner: false,
-      theme: DesktopTheme.lightTheme,
-      darkTheme: DesktopTheme.darkTheme,
-      themeMode: DesktopThemeController.to.themeMode,
-      translations: LocalString(),
-      locale: const Locale('ru', 'RU'),
-      fallbackLocale: const Locale('en', 'US'),
-      home: const DesktopSplashScreen(),
+    return RepaintBoundary(
+      key: OmnesTestBridge.rootRepaintKey,
+      child: GetMaterialApp(
+        title: 'OmnesAgent Desktop ADE',
+        debugShowCheckedModeBanner: false,
+        theme: DesktopTheme.lightTheme,
+        darkTheme: DesktopTheme.darkTheme,
+        themeMode: DesktopThemeController.to.themeMode,
+        translations: LocalString(),
+        locale: const Locale('ru', 'RU'),
+        fallbackLocale: const Locale('en', 'US'),
+        home: const DesktopSplashScreen(),
+      ),
     );
   }
 }
