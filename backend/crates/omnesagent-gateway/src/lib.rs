@@ -26,6 +26,7 @@ pub mod api_sop;
 pub mod api_sop_author;
 mod api_sop_webhook;
 pub mod api_upload;
+pub mod api_update;
 #[cfg(feature = "webauthn")]
 pub mod api_webauthn;
 #[cfg(any(
@@ -1971,6 +1972,9 @@ pub async fn run_gateway(
         .route("/api/v1/s1/status", get(api::handle_api_s1_status))
         .route("/api/v1/s1/download", post(api::handle_api_s1_download))
         .route("/api/v1/s1/config", post(api::handle_api_s1_config))
+        .route("/api/v1/system/update/check", get(api_update::handle_api_update_check))
+        .route("/api/v1/system/update/apply", post(api_update::handle_api_update_apply))
+        .route("/api/v1/system/update/rollback", post(api_update::handle_api_update_rollback))
         // ── Editor API (BACKEND_SPEC §3.2/§9; phases F0+ of
         //    PLAN_FILE_EDITOR_ZED) ──
         .route(

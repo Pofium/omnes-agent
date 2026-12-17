@@ -58,6 +58,9 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
   // Version state
   Map<String, dynamic>? versionInfo;
   bool isCheckingVersion = false;
+  bool isApplyingUpdate = false;
+  UpdateCheckResult? _updateCheck;
+  UpdateApplyResult? _updateApply;
 
   // Channels state
   final telegramTokenController = TextEditingController();
@@ -391,17 +394,39 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
   }
 
   Future<void> _checkGatewayVersion() async {
-    setState(() => isCheckingVersion = true);
+    setState(() {
+      isCheckingVersion = true;
+      _updateApply = null;
+    });
     try {
-      final info = await _httpClient.checkVersion();
+      final raw = await _httpClient.checkSystemUpdate(mode: 'desktop');
       if (mounted) {
         setState(() {
-          versionInfo = info;
+          if (raw != null) {
+            _updateCheck = UpdateCheckResult.fromJson(raw);
+          }
           isCheckingVersion = false;
         });
       }
     } catch (_) {
       if (mounted) setState(() => isCheckingVersion = false);
+    }
+  }
+
+  Future<void> _applySystemUpdate() async {
+    setState(() => isApplyingUpdate = true);
+    try {
+      final raw = await _httpClient.applySystemUpdate(mode: 'desktop');
+      if (mounted) {
+        setState(() {
+          if (raw != null) {
+            _updateApply = UpdateApplyResult.fromJson(raw);
+          }
+          isApplyingUpdate = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => isApplyingUpdate = false);
     }
   }
 
@@ -3258,11 +3283,18 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
   // SECTION: ВЕРСИЯ И ОБНОВЛЕНИЯ
   // ========================================================
   Widget _buildVersionSection() {
+    final check = _updateCheck;
+    final apply = _updateApply;
+    final currentVer = check?.currentVersion ?? '0.8.4';
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Управление версией шлюза и клиента',
+          DesktopI18n.tr(
+            'Управление версией и обновлениями из GitHub Releases (Pofium/omnes-agent)',
+            'Version and GitHub Releases update management (Pofium/omnes-agent)',
+          ),
           style: TextStyle(fontSize: 13, color: DesktopTheme.textMuted),
         ),
         const SizedBox(height: 16),
@@ -3279,28 +3311,102 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.verified, size: 20, color: Color(0xFF10B981)),
+                  const Icon(Icons.verified_outlined, size: 20, color: DesktopTheme.statusSuccess),
                   const SizedBox(width: 10),
-                  Text('OmnesAgent Gateway v0.1.0-alpha', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: DesktopTheme.textPrimary)),
+                  Text(
+                    'OmnesAgent v$currentVer',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: DesktopTheme.textPrimary),
+                  ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               Text(
-                'Среда: Windows x86_64 • Rust backend (21 crates) • Flutter Desktop ADE',
+                'GitHub Releases • SHA-256 fail-closed verification',
                 style: TextStyle(fontSize: 12, color: DesktopTheme.textMuted),
               ),
+              if (check != null) ...[
+                const SizedBox(height: 12),
+                if (!check.ok && check.error != null)
+                  Text(
+                    'Ошибка проверки: ${check.error}',
+                    style: const TextStyle(fontSize: 12, color: DesktopTheme.statusError),
+                  )
+                else if (check.updateAvailable) ...[
+                  Text(
+                    'Доступно обновление: v${check.latestVersion} (${check.assetName ?? "release"})',
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: DesktopTheme.accentBrand),
+                  ),
+                  if (check.assetSha256 != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'SHA-256: ${check.assetSha256}',
+                      style: TextStyle(fontSize: 11, fontFamily: DesktopTheme.fontMono, color: DesktopTheme.textMuted),
+                    ),
+                  ],
+                  if (check.notes.trim().isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      check.notes.trim(),
+                      maxLines: 6,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: DesktopTheme.textSecondary),
+                    ),
+                  ],
+                ] else
+                  Text(
+                    DesktopI18n.tr(
+                      'Установлена актуальная версия (v${check.latestVersion ?? currentVer}).',
+                      'You are up to date (v${check.latestVersion ?? currentVer}).',
+                    ),
+                    style: const TextStyle(fontSize: 12, color: DesktopTheme.statusSuccess),
+                  ),
+              ],
+              if (apply != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  apply.ok
+                      ? 'Обновление v${apply.version} скачано и проверено (SHA-256 OK): ${apply.stagedPath}'
+                      : 'Ошибка обновления: ${apply.error}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: apply.ok ? DesktopTheme.statusSuccess : DesktopTheme.statusError,
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               Row(
                 children: [
                   ElevatedButton.icon(
-                    icon: isCheckingVersion ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black)) : const Icon(Icons.refresh, size: 14),
-                    label: const Text('Проверить обновления', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: DesktopTheme.accentCyan,
-                      foregroundColor: const Color(0xFF0F172A),
+                    icon: isCheckingVersion
+                        ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF111827)))
+                        : const Icon(Icons.refresh, size: 14),
+                    label: Text(
+                      DesktopI18n.tr('Проверить обновления', 'Check for updates'),
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                     ),
-                    onPressed: _checkGatewayVersion,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: DesktopTheme.btnCtaBg,
+                      foregroundColor: const Color(0xFF111827),
+                    ),
+                    onPressed: isCheckingVersion ? null : _checkGatewayVersion,
                   ),
+                  if (check != null && check.ok && check.updateAvailable) ...[
+                    const SizedBox(width: 10),
+                    ElevatedButton.icon(
+                      icon: isApplyingUpdate
+                          ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFF4F5F7)))
+                          : const Icon(Icons.download_outlined, size: 14),
+                      label: Text(
+                        DesktopI18n.tr('Скачать и проверить (SHA-256)', 'Download & verify (SHA-256)'),
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: DesktopTheme.btnPrimaryBg,
+                        foregroundColor: DesktopTheme.btnPrimaryFg,
+                      ),
+                      onPressed: isApplyingUpdate ? null : _applySystemUpdate,
+                    ),
+                  ],
                 ],
               ),
             ],

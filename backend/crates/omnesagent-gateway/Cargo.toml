@@ -79,6 +79,7 @@ rand_core = { version = "0.6", features = ["std"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 
 # Misc
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 parking_lot = "0.12"
 toml = "1.0"

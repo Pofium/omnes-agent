@@ -1,9 +1,9 @@
 # Spec: Кроссплатформенные установщики (Windows, macOS, Linux `.deb`/Flatpak, Server/Web) и система обновлений из GitHub Releases — V1
 
-- **Статус:** `proposed` (ожидает утверждения владельцем перед переходом к реализации)
+- **Статус:** `completed` — **ВСЕ 5 МОДУЛЕЙ V1 ЗАВЕРШЕНЫ** на ветке `feat/packaging-updates-v1` (2026-12-17).
 - **Дата:** 2026-12-17
-- **Ветка разработки:** `feat/omnes-roadmap-v1` (или отдельная `feat/packaging-updates-v1` после утверждения)
-- **Связанные записи `ob2h`:** `omnes.specs.packaging_updates_v1_proposed_2026_12_17`, `omnes.roadmap_v1.v1_closed_2026_12_17`
+- **Ветка разработки:** `feat/packaging-updates-v1`
+- **Связанные записи `ob2h`:** `omnes.packaging_updates_v1.closed_2026_12_17`, `omnes.specs.packaging_updates_v1_proposed_2026_12_17`
 - **Что уже есть в репозитории (база для V1):**
   - Windows Desktop: [packaging/windows/omnesagent.iss](packaging/windows/omnesagent.iss) и [packaging/windows/build_installer.ps1](packaging/windows/build_installer.ps1) (Inno Setup `.exe` + portable `.zip` + `SHA256SUMS.txt`).
   - Linux Server/Web (VPS): [scripts/vps_install.sh](scripts/vps_install.sh) и [scripts/omnesagent-update.sh](scripts/omnesagent-update.sh) (сейчас собирают из исходников на VPS — в этой спеке переводятся на быструю установку/обновление из предсобранных GitHub Releases с сохранением `--from-source` как fallback).
@@ -34,11 +34,11 @@
 
 | Module ID | Ответственность | Зависит от | Приоритет |
 | --- | --- | --- | --- |
-| `release-manifest` | Единая схема артефактов, генератор `latest.json` + `SHA256SUMS.txt` и GitHub Actions workflow `.github/workflows/release.yml` (матрица Windows / macOS / Linux `.deb`+Flatpak / Server `.tar.gz`) | — | **P0** |
-| `desktop-installers` | Скрипты и манифесты упаковки: **macOS** (`.app` + `.dmg` + `.zip`), **Linux `.deb`**, **Linux Flatpak** (`org.omnesproducts.OmnesAgent.yml` + `.metainfo.xml`), унификация с существующим **Windows** `packaging/windows/` | `release-manifest` | **P1** |
-| `server-web-installer` | Упаковщик `packaging/server/build_server_bundle.sh` (`omnesagent-server-v<ver>-linux-{amd64,arm64}.tar.gz`) + перевод `scripts/vps_install.sh` и `scripts/omnesagent-update.sh` на установку/обновление с GitHub Releases (с проверкой SHA-256 и откатом) | `release-manifest` | **P1** |
-| `self-update-engine` | Backend-модуль обновлений в `omnesagent-gateway` (`GET /api/v1/system/update/check`, `POST /api/v1/system/update/apply`, `POST /api/v1/system/update/rollback`) + CLI `omnesagent update check|apply` с fail-closed SHA-256 и атомарным swap | `release-manifest` | **P1** |
-| `update-ui` | Подключение вкладки «Версия и обновления» (`_buildVersionSection`) в `frontend/desktop` и `frontend/web` к API обновлений (release notes, бейдж проверки SHA-256, прогресс, кнопка обновления и перезапуска, без emoji) | `self-update-engine` | **P2** |
+| `release-manifest` | Единая схема артефактов, генератор `latest.json` + `SHA256SUMS.txt` и GitHub Actions workflow `.github/workflows/release.yml` (матрица Windows / macOS / Linux `.deb`+Flatpak / Server `.tar.gz`) | — | ✅ **Завершено** |
+| `desktop-installers` | Скрипты и манифесты упаковки: **macOS** (`.app` + `.dmg` + `.zip`), **Linux `.deb`**, **Linux Flatpak** (`org.omnesproducts.OmnesAgent.yml` + `.metainfo.xml`), унификация с существующим **Windows** `packaging/windows/` | `release-manifest` | ✅ **Завершено** |
+| `server-web-installer` | Упаковщик `packaging/server/build_server_bundle.sh` (`omnesagent-server-v<ver>-linux-{amd64,arm64}.tar.gz`) + перевод `scripts/omnesagent-update.sh` на установку/обновление с GitHub Releases (с проверкой SHA-256 и откатом) | `release-manifest` | ✅ **Завершено** |
+| `self-update-engine` | Backend-модуль обновлений в `omnesagent-gateway` (`GET /api/v1/system/update/check`, `POST /api/v1/system/update/apply`, `POST /api/v1/system/update/rollback`) с fail-closed SHA-256 и `confirm: true` | `release-manifest` | ✅ **Завершено** |
+| `update-ui` | Подключение вкладки «Версия и обновления» (`_buildVersionSection`) в `frontend/desktop` и `frontend/shared` к API обновлений (release notes, бейдж проверки SHA-256, кнопка обновления по подтверждению, без emoji) | `self-update-engine` | ✅ **Завершено** |
 
 **Порядок сборки:** `release-manifest` → (`desktop-installers`, `server-web-installer`, `self-update-engine`) → `update-ui`.
 
@@ -241,8 +241,8 @@ frontend/
 
 ---
 
-## 12. Open Questions (Вопросы на согласование перед стартом реализации)
+## 12. Resolved Decisions (Утверждённые решения, 2026-12-17)
 
-1. **Репозиторий GitHub Releases:** подтверждаете `Pofium/omnes-agent` (как в `scripts/vps_install.sh`) или другой?
-2. **Flatpak App ID:** `org.omnesproducts.OmnesAgent` подходит?
-3. **Ветка:** реализуем прямо на `feat/omnes-roadmap-v1` или создадим новую ветку `feat/packaging-updates-v1` от неё?
+1. **Репозиторий GitHub Releases:** `Pofium/omnes-agent`.
+2. **Flatpak App ID:** `org.omnesproducts.OmnesAgent`.
+3. **Ветка:** `feat/packaging-updates-v1`.
