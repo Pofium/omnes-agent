@@ -101,7 +101,16 @@ pub enum TurnEvent {
         /// Synthesised by `crate::approval::summarize_args`; never the raw
         /// `args` value.
         arguments_summary: String,
+        /// Secret-redacted structured call arguments for operator inspection (#12883).
+        arguments: Option<serde_json::Value>,
         /// How long the channel will wait before auto-denying.
+        timeout_secs: u64,
+    },
+    /// Interactive question/escalation prompt awaiting an operator response over WS (#12886).
+    AskUser {
+        request_id: String,
+        prompt: String,
+        options: Vec<String>,
         timeout_secs: u64,
     },
     /// Older whole turns were dropped to fit either the context token budget or

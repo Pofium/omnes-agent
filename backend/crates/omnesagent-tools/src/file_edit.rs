@@ -168,6 +168,18 @@ impl FileEditTool {
                 ),
             });
         }
+        // `#12151`: file_edit reads file contents before replacing, so a
+        // write-only root must be rejected.
+        if !self.security.is_resolved_path_readable(&resolved_parent) {
+            return Ok(ToolResult {
+                success: false,
+                output: ToolOutput::default(),
+                error: Some(format!(
+                    "Path is not readable by security policy (write-only root): {}",
+                    resolved_parent.display()
+                )),
+            });
+        }
 
         let Some(file_name) = full_path.file_name() else {
             return Ok(ToolResult {
@@ -190,68 +202,84 @@ impl FileEditTool {
             });
         }
 
-        // ── 7. Symlink check ───────────────────────────────────────
-        if let Ok(meta) = tokio::fs::symlink_metadata(&resolved_target).await
-            && meta.file_type().is_symlink()
-        {
-            return Ok(ToolResult {
-                success: false,
-                output: ToolOutput::default(),
-                error: Some(format!(
-                    "Refusing to edit through symlink: {}",
-                    resolved_target.display()
-                )),
-            });
-        }
+        // ── 7–9. cap-std dir-bound read → match → atomic write (#12949) ────
+        let file_name_os = file_name.to_os_string();
+        let resolved_target_display = resolved_target.display().to_string();
+        let old_owned = old_string.to_string();
+        let new_owned = new_string.to_string();
+        let path_owned = path.to_string();
+        let edit_res = tokio::task::spawn_blocking(move || -> Result<usize, String> {
+            use std::io::Write as _;
 
-        // ── 9. Read → match → replace → write ─────────────────────
-        let content = match tokio::fs::read_to_string(&resolved_target).await {
-            Ok(c) => c,
-            Err(e) => {
-                return Ok(ToolResult {
-                    success: false,
-                    output: ToolOutput::default(),
-                    error: Some(format!("Failed to read file: {e}")),
-                });
+            let dir = cap_std::fs::Dir::open_ambient_dir(
+                &resolved_parent,
+                cap_std::ambient_authority(),
+            )
+            .map_err(|e| format!("Failed to open parent directory handle: {e}"))?;
+
+            if let Ok(meta) = dir.symlink_metadata(&file_name_os)
+                && meta.file_type().is_symlink()
+            {
+                return Err(format!(
+                    "Refusing to edit through symlink: {resolved_target_display}"
+                ));
             }
-        };
 
-        let match_count = content.matches(old_string).count();
+            let content = dir
+                .read_to_string(&file_name_os)
+                .map_err(|e| format!("Failed to read file: {e}"))?;
 
-        if match_count == 0 {
-            return Ok(ToolResult {
-                success: false,
-                output: ToolOutput::default(),
-                error: Some(no_match_diagnostic(&content, old_string)),
-            });
-        }
-
-        if match_count > 1 {
-            return Ok(ToolResult {
-                success: false,
-                output: ToolOutput::default(),
-                error: Some(format!(
+            let match_count = content.matches(&old_owned).count();
+            if match_count == 0 {
+                return Err(no_match_diagnostic(&content, &old_owned));
+            }
+            if match_count > 1 {
+                return Err(format!(
                     "old_string matches {match_count} times; must match exactly once"
-                )),
-            });
-        }
+                ));
+            }
 
-        let new_content = content.replacen(old_string, new_string, 1);
+            let new_content = content.replacen(&old_owned, &new_owned, 1);
+            let tmp_name = format!(
+                ".{}.omnes-edit.{}.tmp",
+                file_name_os.to_string_lossy(),
+                uuid::Uuid::new_v4().simple()
+            );
 
-        match tokio::fs::write(&resolved_target, &new_content).await {
-            Ok(()) => Ok(ToolResult {
+            let write_result = (|| -> std::io::Result<()> {
+                let mut opts = cap_std::fs::OpenOptions::new();
+                opts.write(true).create_new(true);
+                let mut tmp_file = dir.open_with(&tmp_name, &opts)?;
+                tmp_file.write_all(new_content.as_bytes())?;
+                tmp_file.sync_all()?;
+                drop(tmp_file);
+                dir.rename(&tmp_name, &dir, &file_name_os)?;
+                Ok(())
+            })();
+
+            if let Err(e) = write_result {
+                let _ = dir.remove_file(&tmp_name);
+                return Err(format!("Failed to write file: {e}"));
+            }
+
+            Ok(new_content.len())
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("file_edit blocking task failed: {e}"))?;
+
+        match edit_res {
+            Ok(written_len) => Ok(ToolResult {
                 success: true,
                 output: format!(
-                    "Edited {path}: replaced 1 occurrence ({} bytes)",
-                    new_content.len()
+                    "Edited {path_owned}: replaced 1 occurrence ({written_len} bytes)"
                 )
                 .into(),
                 error: None,
             }),
-            Err(e) => Ok(ToolResult {
+            Err(err_msg) => Ok(ToolResult {
                 success: false,
                 output: ToolOutput::default(),
-                error: Some(format!("Failed to write file: {e}")),
+                error: Some(err_msg),
             }),
         }
     }

@@ -595,12 +595,6 @@ pub struct Config {
     #[group = "Integrations"]
     pub codex_cli: CodexCliConfig,
 
-    /// Gemini CLI tool configuration (`[gemini_cli]`).
-    #[serde(default)]
-    #[nested]
-    #[group = "Integrations"]
-    pub gemini_cli: GeminiCliConfig,
-
     /// OpenCode CLI tool configuration (`[opencode_cli]`).
     #[serde(default)]
     #[nested]
@@ -798,6 +792,9 @@ pub enum CacheTtl {
     /// 1-hour cache lifetime; cache writes bill at a premium write rate.
     #[serde(rename = "1h")]
     OneHour,
+    /// Explicitly disable prompt caching (no `cache_control` breakpoints emitted).
+    #[serde(rename = "off")]
+    Off,
 }
 
 /// Named model_provider profile definition.

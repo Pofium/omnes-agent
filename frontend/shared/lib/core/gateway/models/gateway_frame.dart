@@ -95,7 +95,22 @@ sealed class GatewayFrame {
           requestId: json['request_id'] as String? ?? '',
           toolName: (json['tool'] ?? json['tool_name']) as String? ?? 'tool',
           argumentsSummary: json['arguments_summary'] as String? ?? json['arguments']?.toString() ?? '',
+          arguments: json['arguments'] is Map
+              ? Map<String, dynamic>.from(json['arguments'] as Map)
+              : null,
           timeoutSecs: json['timeout_secs'] as int?,
+        );
+      case 'ask_user':
+        return AskUserFrame(
+          requestId: json['request_id'] as String? ?? '',
+          prompt: json['prompt'] as String? ?? '',
+          options: (json['options'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+          timeoutSecs: json['timeout_secs'] as int?,
+        );
+      case 'session_title_updated':
+        return SessionTitleUpdatedFrame(
+          sessionId: json['session_id'] as String? ?? '',
+          title: json['title'] as String? ?? '',
         );
       case 'session_meta':
         return SessionMetaFrame(
@@ -118,6 +133,28 @@ sealed class GatewayFrame {
           description: json['description'] as String? ?? '',
           completedSteps: json['completed_steps'] as int? ?? 0,
           totalSteps: json['total_steps'] as int? ?? 0,
+        );
+      case 's1_download_progress':
+        return S1EventFrame(
+          status: json['status'] as String? ?? 'downloading',
+          ready: json['ready'] as bool? ?? false,
+          model: json['model'] as String?,
+          downloadProgress: (json['progress'] as num?)?.toDouble() ??
+              (json['download_progress'] as num?)?.toDouble(),
+          payload: json,
+        );
+      case 'subagent_spawn':
+        return SubagentSpawnFrame(
+          sessionId: json['session_id'] as String? ?? '',
+          parentId: json['parent_id'] as String? ?? '',
+          role: json['role'] as String? ?? 'subagent',
+          title: json['title'] as String?,
+        );
+      case 'subagent_status_changed':
+        return SubagentStatusChangedFrame(
+          sessionId: json['session_id'] as String? ?? '',
+          parentId: json['parent_id'] as String?,
+          status: json['status'] as String? ?? 'working',
         );
       case 'session_start':
       case 'connected':
@@ -230,14 +267,42 @@ class ApprovalRequestFrame extends GatewayFrame {
   final String requestId;
   final String toolName;
   final String argumentsSummary;
+  final Map<String, dynamic>? arguments;
   final int? timeoutSecs;
 
   const ApprovalRequestFrame({
     required this.requestId,
     required this.toolName,
     required this.argumentsSummary,
+    this.arguments,
     this.timeoutSecs,
   }) : super('approval_request');
+}
+
+/// Interactive question/escalation prompt awaiting an operator response (#12886).
+class AskUserFrame extends GatewayFrame {
+  final String requestId;
+  final String prompt;
+  final List<String> options;
+  final int? timeoutSecs;
+
+  const AskUserFrame({
+    required this.requestId,
+    required this.prompt,
+    this.options = const [],
+    this.timeoutSecs,
+  }) : super('ask_user');
+}
+
+/// Emitted when the gateway generates or updates a conversation title (#13174).
+class SessionTitleUpdatedFrame extends GatewayFrame {
+  final String sessionId;
+  final String title;
+
+  const SessionTitleUpdatedFrame({
+    required this.sessionId,
+    required this.title,
+  }) : super('session_title_updated');
 }
 
 /// Metadata describing the session profile (mode, UI flags, auto-continue).
@@ -319,5 +384,31 @@ class S1EventFrame extends GatewayFrame {
     this.downloadProgress,
     this.payload = const {},
   }) : super('s1_event');
+}
+
+/// Emitted when a parent turn spawns a child sub-agent session.
+class SubagentSpawnFrame extends GatewayFrame {
+  final String sessionId;
+  final String parentId;
+  final String role;
+  final String? title;
+  const SubagentSpawnFrame({
+    required this.sessionId,
+    required this.parentId,
+    required this.role,
+    this.title,
+  }) : super('subagent_spawn');
+}
+
+/// Emitted when a child sub-agent transitions lifecycle status.
+class SubagentStatusChangedFrame extends GatewayFrame {
+  final String sessionId;
+  final String? parentId;
+  final String status;
+  const SubagentStatusChangedFrame({
+    required this.sessionId,
+    this.parentId,
+    required this.status,
+  }) : super('subagent_status_changed');
 }
 

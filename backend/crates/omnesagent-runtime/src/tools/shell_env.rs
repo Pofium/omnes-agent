@@ -23,6 +23,8 @@ pub(crate) const SAFE_SHELL_ENV_VARS: &[&str] = &[
     "PSModulePath",
     // Preserve the host-selected analysis cache to avoid costly module rediscovery.
     "PSModuleAnalysisCachePath",
+    "APPDATA",
+    "LOCALAPPDATA",
     "TEMP",
     "TMP",
     "TERM",
@@ -59,5 +61,12 @@ mod tests {
     fn safe_shell_env_vars_preserve_powershell_module_discovery() {
         assert!(SAFE_SHELL_ENV_VARS.contains(&"PSModulePath"));
         assert!(SAFE_SHELL_ENV_VARS.contains(&"PSModuleAnalysisCachePath"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn safe_shell_env_vars_preserve_windows_appdata() {
+        assert!(SAFE_SHELL_ENV_VARS.contains(&"APPDATA"));
+        assert!(SAFE_SHELL_ENV_VARS.contains(&"LOCALAPPDATA"));
     }
 }

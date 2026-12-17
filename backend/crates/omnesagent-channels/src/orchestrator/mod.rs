@@ -2524,9 +2524,44 @@ fn append_sender_turn(ctx: &ChannelRuntimeContext, sender_key: &str, turn: ChatM
         .unwrap_or_else(|e| e.into_inner());
     let turns = histories.get_or_insert_mut(sender_key.to_string(), Vec::new);
     turns.push(turn);
+    prune_old_tool_context(turns, ctx.agent_cfg.resolved.keep_tool_context_turns);
     while turns.len() > max_history {
         turns.remove(0);
     }
+}
+
+/// Prune intermediate tool-call and tool-result messages from turns older than
+/// the most recent `keep_tool_turns` user turns (#11297).
+fn prune_old_tool_context(turns: &mut Vec<ChatMessage>, keep_tool_turns: usize) {
+    let user_positions: Vec<usize> = turns
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| (m.role == "user").then_some(i))
+        .collect();
+    let cutoff = if keep_tool_turns == 0 {
+        turns.len()
+    } else if user_positions.len() > keep_tool_turns {
+        user_positions[user_positions.len() - keep_tool_turns]
+    } else {
+        return;
+    };
+
+    let mut idx = 0;
+    turns.retain(|m| {
+        let keep = if idx >= cutoff {
+            true
+        } else {
+            let is_tool_msg = m.role == "tool"
+                || (m.role == "assistant"
+                    && serde_json::from_str::<serde_json::Value>(&m.content)
+                        .ok()
+                        .and_then(|v| v.get("tool_calls").cloned())
+                        .is_some());
+            !is_tool_msg
+        };
+        idx += 1;
+        keep
+    });
 }
 
 /// Extract tool-call (assistant with tool_call content) and tool-result
@@ -5914,7 +5949,6 @@ const MATRIX_OPTIONAL_SAFE_TOOL_ARGUMENTS: &[(&[&str], &[&str])] = &[
             "claude_code",
             "claude_code_runner",
             "codex_cli",
-            "gemini_cli",
             "opencode_cli",
         ],
         &[],
@@ -7769,6 +7803,21 @@ async fn process_channel_message_body(
                 &ctx.prompt_config.security.leak_detection,
                 outbound_content_format_for_channel(&msg.channel),
             );
+            // Suppress literal `NO_REPLY` / `NO_REPLY[...]` sentinel responses
+            // so internal no-reply tokens are never delivered to end users (#11739).
+            if !sanitized_response.trim().is_empty()
+                && matches!(
+                    parse_reply_intent(&sanitized_response),
+                    AssistantChannelOutcome::NoReply { .. }
+                )
+            {
+                if let (Some(channel), Some(draft_id)) =
+                    (target_channel.as_ref(), draft_message_id.as_deref())
+                {
+                    let _ = channel.cancel_draft(&msg.reply_target, draft_id).await;
+                }
+                return;
+            }
             let mut delivered_response =
                 if sanitized_response.is_empty() && !outbound_response.trim().is_empty() {
                     channel_runtime_cli_string("channel-runtime-malformed-tool-output")

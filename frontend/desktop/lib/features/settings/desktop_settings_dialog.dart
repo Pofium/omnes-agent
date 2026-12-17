@@ -40,7 +40,6 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
 
   // General settings state
   String currentLanguage = 'Русский (Russian)';
-  bool memoryEnabled = true;
   bool inheritTerminal = true;
   bool enhancedGrep = true;
   bool minimizeToTray = true;
@@ -59,6 +58,9 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
   // Version state
   Map<String, dynamic>? versionInfo;
   bool isCheckingVersion = false;
+  bool isApplyingUpdate = false;
+  UpdateCheckResult? _updateCheck;
+  UpdateApplyResult? _updateApply;
 
   // Channels state
   final telegramTokenController = TextEditingController();
@@ -392,17 +394,39 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
   }
 
   Future<void> _checkGatewayVersion() async {
-    setState(() => isCheckingVersion = true);
+    setState(() {
+      isCheckingVersion = true;
+      _updateApply = null;
+    });
     try {
-      final info = await _httpClient.checkVersion();
+      final raw = await _httpClient.checkSystemUpdate(mode: 'desktop');
       if (mounted) {
         setState(() {
-          versionInfo = info;
+          if (raw != null) {
+            _updateCheck = UpdateCheckResult.fromJson(raw);
+          }
           isCheckingVersion = false;
         });
       }
     } catch (_) {
       if (mounted) setState(() => isCheckingVersion = false);
+    }
+  }
+
+  Future<void> _applySystemUpdate() async {
+    setState(() => isApplyingUpdate = true);
+    try {
+      final raw = await _httpClient.applySystemUpdate(mode: 'desktop');
+      if (mounted) {
+        setState(() {
+          if (raw != null) {
+            _updateApply = UpdateApplyResult.fromJson(raw);
+          }
+          isApplyingUpdate = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => isApplyingUpdate = false);
     }
   }
 
@@ -1212,6 +1236,7 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
                         const SizedBox(height: 16),
                         _buildSectionHeader(DesktopI18n.tr('Память и система', 'Memory & System')),
                         _buildNavItem('memory', DesktopI18n.memoryAst, Icons.shield_outlined),
+                        _buildNavItem('system_one', 'System One (Laya)', Icons.bolt_outlined),
                         _buildNavItem('cron', 'Расписание Cron', Icons.schedule),
                         _buildNavItem('stats', DesktopI18n.usageStats, Icons.bar_chart),
                         _buildNavItem('nodes', 'Сеть нод и пиры', Icons.hub),
@@ -1360,6 +1385,8 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
         return 'Сеть нод и распределённые пиры (Node Discovery)';
       case 'memory':
         return DesktopI18n.memoryAst;
+      case 'system_one':
+        return 'System One (Laya Local Inference)';
       case 'stats':
         return DesktopI18n.usageStats;
       case 'cron':
@@ -1454,6 +1481,8 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
         return _buildNodesSection();
       case 'memory':
         return _buildMemoryAstSection();
+      case 'system_one':
+        return _buildSystemOneSection();
       case 'stats':
         return _buildUsageStatsSection();
       case 'cron':
@@ -1597,18 +1626,6 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
         ),
         const SizedBox(height: 16),
 
-        // Memory ob2h AST
-        _buildSettingCard(
-          title: DesktopI18n.memorySettingTitle,
-          subtitle: DesktopI18n.memorySettingSubtitle,
-          control: Switch(
-            value: memoryEnabled,
-            activeColor: DesktopTheme.accentBrand,
-            onChanged: (val) => setState(() => memoryEnabled = val),
-          ),
-        ),
-        const SizedBox(height: 16),
-
         // OmnesAgent Rust Gateway Daemon (Monopoly default connection)
         _buildSettingCard(
           title: 'OmnesAgent Gateway Шлюз',
@@ -1631,6 +1648,27 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
                 ),
               ],
             ),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Minimize to tray on close
+        _buildSettingCard(
+          title: DesktopI18n.tr('Режим Vim в поле ввода (опционально)', 'Prompt Vim Mode (optional)'),
+          subtitle: DesktopI18n.tr(
+            'Включает навигацию и команды в стиле Vim в поле ввода промпта.',
+            'Enables Vim-style keybindings in the prompt composer input.',
+          ),
+          control: Switch(
+            value: _storage.read<bool>('composer_vim_mode') ?? false,
+            activeColor: DesktopTheme.accentBrand,
+            onChanged: (val) {
+              _storage.write('composer_vim_mode', val);
+              if (Get.isRegistered<DesktopTaskWorkspaceController>()) {
+                Get.find<DesktopTaskWorkspaceController>().vimModeEnabled.value = val;
+              }
+              setState(() {});
+            },
           ),
         ),
         const SizedBox(height: 16),
@@ -2598,6 +2636,93 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
   }
 
   // ========================================================
+  // SECTION: SYSTEM ONE (LAYA LOCAL INFERENCE)
+  // ========================================================
+  Widget _buildSystemOneSection() {
+    final ctrl = Get.isRegistered<DesktopTaskWorkspaceController>()
+        ? Get.find<DesktopTaskWorkspaceController>()
+        : null;
+    if (ctrl != null && ctrl.systemOneState.value.status == 'idle') {
+      ctrl.refreshSystemOneStatus();
+    }
+
+    return Obx(() {
+      final s1 = ctrl?.systemOneState.value ?? const SystemOneState();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildSettingCard(
+            title: 'System One (Laya)',
+            subtitle: DesktopI18n.tr(
+              'Локальный быстрый слой классификации интентов, реранкинга памяти и компактификации без обращения к облачным LLM.',
+              'Local fast layer for intent classification, memory reranking, and compaction without cloud LLM calls.',
+            ),
+            control: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: (s1.ready ? DesktopTheme.statusSuccess : DesktopTheme.textMuted).withOpacity(0.14),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: (s1.ready ? DesktopTheme.statusSuccess : DesktopTheme.borderSubtle),
+                    ),
+                  ),
+                  child: Text(
+                    '${s1.provider} · ${s1.status}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontFamily: DesktopTheme.fontMono,
+                      color: s1.ready ? DesktopTheme.statusSuccess : DesktopTheme.textPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  onPressed: ctrl == null ? null : () => ctrl.startSystemOneDownload(),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: DesktopTheme.btnPrimaryBg,
+                    foregroundColor: DesktopTheme.btnPrimaryFg,
+                  ),
+                  child: Text(
+                    DesktopI18n.tr('Загрузить веса', 'Download weights'),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (s1.status == 'downloading') ...[
+            const SizedBox(height: 10),
+            LinearProgressIndicator(
+              value: s1.progress.clamp(0.0, 1.0),
+              color: DesktopTheme.accentBrand,
+              backgroundColor: DesktopTheme.borderSubtle,
+            ),
+          ],
+          const SizedBox(height: 14),
+          for (final entry in s1.moduleToggles.entries) ...[
+            _buildSettingCard(
+              title: 'S1: ${entry.key}',
+              subtitle: DesktopI18n.tr(
+                'Включить локальный модуль ${entry.key} в конвейере System One.',
+                'Enable local ${entry.key} module in System One pipeline.',
+              ),
+              control: Switch(
+                value: entry.value,
+                activeColor: DesktopTheme.accentBrand,
+                onChanged: ctrl == null ? null : (val) => ctrl.updateSystemOneToggle(entry.key, val),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+        ],
+      );
+    });
+  }
+
+  // ========================================================
   // SECTION: ОФОРМЛЕНИЕ (Appearance)
   // ========================================================
   Widget _buildAppearanceSection() {
@@ -3158,11 +3283,18 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
   // SECTION: ВЕРСИЯ И ОБНОВЛЕНИЯ
   // ========================================================
   Widget _buildVersionSection() {
+    final check = _updateCheck;
+    final apply = _updateApply;
+    final currentVer = check?.currentVersion ?? '0.8.4';
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Управление версией шлюза и клиента',
+          DesktopI18n.tr(
+            'Управление версией и обновлениями из GitHub Releases (Pofium/omnes-agent)',
+            'Version and GitHub Releases update management (Pofium/omnes-agent)',
+          ),
           style: TextStyle(fontSize: 13, color: DesktopTheme.textMuted),
         ),
         const SizedBox(height: 16),
@@ -3179,28 +3311,102 @@ class _DesktopSettingsDialogState extends State<DesktopSettingsDialog> {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.verified, size: 20, color: Color(0xFF10B981)),
+                  const Icon(Icons.verified_outlined, size: 20, color: DesktopTheme.statusSuccess),
                   const SizedBox(width: 10),
-                  Text('OmnesAgent Gateway v0.1.0-alpha', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: DesktopTheme.textPrimary)),
+                  Text(
+                    'OmnesAgent v$currentVer',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: DesktopTheme.textPrimary),
+                  ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               Text(
-                'Среда: Windows x86_64 • Rust backend (21 crates) • Flutter Desktop ADE',
+                'GitHub Releases • SHA-256 fail-closed verification',
                 style: TextStyle(fontSize: 12, color: DesktopTheme.textMuted),
               ),
+              if (check != null) ...[
+                const SizedBox(height: 12),
+                if (!check.ok && check.error != null)
+                  Text(
+                    'Ошибка проверки: ${check.error}',
+                    style: const TextStyle(fontSize: 12, color: DesktopTheme.statusError),
+                  )
+                else if (check.updateAvailable) ...[
+                  Text(
+                    'Доступно обновление: v${check.latestVersion} (${check.assetName ?? "release"})',
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: DesktopTheme.accentBrand),
+                  ),
+                  if (check.assetSha256 != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'SHA-256: ${check.assetSha256}',
+                      style: TextStyle(fontSize: 11, fontFamily: DesktopTheme.fontMono, color: DesktopTheme.textMuted),
+                    ),
+                  ],
+                  if (check.notes.trim().isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      check.notes.trim(),
+                      maxLines: 6,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: DesktopTheme.textSecondary),
+                    ),
+                  ],
+                ] else
+                  Text(
+                    DesktopI18n.tr(
+                      'Установлена актуальная версия (v${check.latestVersion ?? currentVer}).',
+                      'You are up to date (v${check.latestVersion ?? currentVer}).',
+                    ),
+                    style: const TextStyle(fontSize: 12, color: DesktopTheme.statusSuccess),
+                  ),
+              ],
+              if (apply != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  apply.ok
+                      ? 'Обновление v${apply.version} скачано и проверено (SHA-256 OK): ${apply.stagedPath}'
+                      : 'Ошибка обновления: ${apply.error}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: apply.ok ? DesktopTheme.statusSuccess : DesktopTheme.statusError,
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               Row(
                 children: [
                   ElevatedButton.icon(
-                    icon: isCheckingVersion ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black)) : const Icon(Icons.refresh, size: 14),
-                    label: const Text('Проверить обновления', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: DesktopTheme.accentCyan,
-                      foregroundColor: const Color(0xFF0F172A),
+                    icon: isCheckingVersion
+                        ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF111827)))
+                        : const Icon(Icons.refresh, size: 14),
+                    label: Text(
+                      DesktopI18n.tr('Проверить обновления', 'Check for updates'),
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                     ),
-                    onPressed: _checkGatewayVersion,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: DesktopTheme.btnCtaBg,
+                      foregroundColor: const Color(0xFF111827),
+                    ),
+                    onPressed: isCheckingVersion ? null : _checkGatewayVersion,
                   ),
+                  if (check != null && check.ok && check.updateAvailable) ...[
+                    const SizedBox(width: 10),
+                    ElevatedButton.icon(
+                      icon: isApplyingUpdate
+                          ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFF4F5F7)))
+                          : const Icon(Icons.download_outlined, size: 14),
+                      label: Text(
+                        DesktopI18n.tr('Скачать и проверить (SHA-256)', 'Download & verify (SHA-256)'),
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: DesktopTheme.btnPrimaryBg,
+                        foregroundColor: DesktopTheme.btnPrimaryFg,
+                      ),
+                      onPressed: isApplyingUpdate ? null : _applySystemUpdate,
+                    ),
+                  ],
                 ],
               ),
             ],

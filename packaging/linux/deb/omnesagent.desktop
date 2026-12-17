@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=OmnesAgent
+Comment=Personal AI Agent Workstation (Desktop ADE + Rust Gateway)
+Exec=/usr/bin/omnesagent-desktop %U
+Icon=omnesagent
+Terminal=false
+Type=Application
+Categories=Development;Utility;
+StartupWMClass=omnes_desktop
+Keywords=ai;agent;coding;assistant;omnes;

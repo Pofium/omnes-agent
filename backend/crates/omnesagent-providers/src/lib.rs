@@ -11,10 +11,10 @@ pub mod copilot;
 pub mod dispatch;
 pub mod factory;
 pub mod gemini;
-pub mod gemini_cli;
 pub mod grok_cli;
 // glm.rs excluded — not compiled in upstream (dead code with known issues)
 pub mod kilocli;
+pub mod mock_replay;
 pub mod model_pin;
 pub mod models_dev;
 pub mod multimodal;
@@ -347,7 +347,31 @@ fn qwen_oauth_token_expired(credentials: &QwenOauthCredentials) -> bool {
     expiry_millis <= now_millis.saturating_add(30_000)
 }
 
+/// Run a synchronous `reqwest::blocking` closure safely even when invoked from
+/// inside an active Tokio async runtime (offloads to an OS thread so dropping
+/// reqwest's internal runtime never panics).
+pub(crate) fn run_blocking_http<T: Send + 'static>(
+    f: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        std::thread::spawn(f)
+            .join()
+            .map_err(|_| anyhow::anyhow!("blocking HTTP helper thread panicked"))?
+    } else {
+        f()
+    }
+}
+
 pub(crate) fn refresh_qwen_oauth_access_token(
+    refresh_token: &str,
+    client_id: &str,
+) -> anyhow::Result<QwenOauthCredentials> {
+    let refresh_token = refresh_token.to_string();
+    let client_id = client_id.to_string();
+    run_blocking_http(move || refresh_qwen_oauth_access_token_blocking(&refresh_token, &client_id))
+}
+
+fn refresh_qwen_oauth_access_token_blocking(
     refresh_token: &str,
     client_id: &str,
 ) -> anyhow::Result<QwenOauthCredentials> {
@@ -491,6 +515,18 @@ struct MinimaxOauthBaseResponse {
 /// during provider construction, before any async runtime is necessarily
 /// available; matches the pre-deletion behavior.
 pub(crate) fn refresh_minimax_oauth_access_token(
+    refresh_token: &str,
+    client_id: &str,
+    region: omnesagent_config::schema::MinimaxEndpoint,
+) -> anyhow::Result<String> {
+    let refresh_token = refresh_token.to_string();
+    let client_id = client_id.to_string();
+    run_blocking_http(move || {
+        refresh_minimax_oauth_access_token_blocking(&refresh_token, &client_id, region)
+    })
+}
+
+fn refresh_minimax_oauth_access_token_blocking(
     refresh_token: &str,
     client_id: &str,
     region: omnesagent_config::schema::MinimaxEndpoint,
@@ -1424,7 +1460,6 @@ pub fn canonicalize_v2_model_provider_name(name: &str) -> &str {
         // Doubao / Volcengine.
         "volcengine" | "ark" | "doubao-cn" => "doubao",
         // Gemini CLI is its own typed slot (subprocess runtime).
-        "gemini-cli" => "gemini_cli",
         // Grok Build CLI is its own typed slot (subprocess runtime).
         "grok-cli" | "grokcli" => "grok_cli",
         // Stepfun-intl folds with a different uri at the schema layer.
@@ -2229,7 +2264,6 @@ pub fn list_model_providers() -> Vec<ModelProviderInfo> {
             ("perplexity", "Perplexity", false),
             ("cohere", "Cohere", false),
             ("copilot", "GitHub Copilot", false),
-            ("gemini_cli", "Gemini CLI", true),
             ("grok_cli", "Grok Build CLI", true),
             ("kilocli", "KiloCLI", true),
             ("kilo", "Kilo", false),
@@ -2451,7 +2485,6 @@ mod tests {
         );
         assert_eq!(recommendation("ollama"), None);
         assert_eq!(recommendation("atomic_chat"), None);
-        assert_eq!(recommendation("gemini_cli"), None);
         assert_eq!(recommendation("kilocli"), None);
         assert_eq!(recommendation("anthropic"), None);
     }
@@ -3498,9 +3531,6 @@ mod tests {
     }
 
     #[test]
-    fn factory_gemini_cli() {}
-
-    #[test]
     fn factory_grok_cli() {
         let error = match create_model_provider("grok_cli", None) {
             Ok(_) => panic!("unscoped grok_cli provider must fail"),
@@ -3610,7 +3640,6 @@ mod tests {
         assert_eq!(default_model_provider_url("gemini"), None);
         assert_eq!(default_model_provider_url("copilot"), None);
         assert_eq!(default_model_provider_url("custom"), None);
-        assert_eq!(default_model_provider_url("gemini_cli"), None);
         assert_eq!(
             default_model_provider_url("qianfan"),
             Some(QIANFAN_BASE_URL)
@@ -4084,7 +4113,6 @@ mod tests {
             "perplexity",
             "cohere",
             "copilot",
-            "gemini_cli",
             "kilocli",
             "nvidia",
             "astrai",
@@ -5621,4 +5649,22 @@ async fn fetch_openai_compatible_context_window(
         .or_else(|| model_entry.get("context_window"))
         .and_then(|v| v.as_u64())
         .map(|v| v as usize)
+}
+
+#[cfg(test)]
+mod blocking_http_tests {
+    use super::run_blocking_http;
+
+    #[tokio::test]
+    async fn run_blocking_http_does_not_panic_inside_tokio_runtime() {
+        let value = run_blocking_http(|| {
+            let client = reqwest::blocking::Client::builder()
+                .timeout(std::time::Duration::from_secs(1))
+                .build()?;
+            drop(client);
+            Ok(42usize)
+        })
+        .expect("offloaded blocking client creation and drop must not panic in Tokio");
+        assert_eq!(value, 42);
+    }
 }

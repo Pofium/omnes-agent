@@ -246,6 +246,7 @@ class DesktopTaskWorkspaceController extends GetxController {
 
   final messages = <ChatMessage>[].obs;
   final pendingApprovals = <Map<String, dynamic>>[].obs;
+  final pendingQuestions = <Map<String, dynamic>>[].obs;
   final runTimelineSteps = <Map<String, dynamic>>[].obs;
 
   // Multi-session repository
@@ -817,9 +818,25 @@ class DesktopTaskWorkspaceController extends GetxController {
         'request_id': frame.requestId,
         'tool_name': frame.toolName,
         'arguments_summary': frame.argumentsSummary,
+        'arguments': frame.arguments,
         'timeout_secs': frame.timeoutSecs,
       });
       _scrollToBottom();
+    } else if (frame is AskUserFrame) {
+      pendingQuestions.add({
+        'request_id': frame.requestId,
+        'prompt': frame.prompt,
+        'options': frame.options,
+        'timeout_secs': frame.timeoutSecs,
+      });
+      _scrollToBottom();
+    } else if (frame is SessionTitleUpdatedFrame) {
+      final targetId = frame.sessionId.isNotEmpty ? frame.sessionId : activeSessionId.value;
+      final session = sessions[targetId];
+      if (session != null && frame.title.isNotEmpty) {
+        session.title = frame.title;
+        sessions.refresh();
+      }
     } else if (frame is ErrorFrame) {
       if (messages.isNotEmpty && messages.last.isStreaming) {
         messages.last.isStreaming = false;
@@ -2289,6 +2306,28 @@ $goalsText
         _wsClient?.sendApprovalResponse(reqId, 'deny');
       }
       pendingApprovals.removeAt(index);
+    }
+  }
+
+  void answerQuestion(int index, String answer) {
+    if (index < pendingQuestions.length) {
+      final item = pendingQuestions[index];
+      final reqId = item['request_id']?.toString() ?? '';
+      if (reqId.isNotEmpty) {
+        _wsClient?.sendAskUserResponse(reqId, answer: answer, dismissed: false);
+      }
+      pendingQuestions.removeAt(index);
+    }
+  }
+
+  void dismissQuestion(int index) {
+    if (index < pendingQuestions.length) {
+      final item = pendingQuestions[index];
+      final reqId = item['request_id']?.toString() ?? '';
+      if (reqId.isNotEmpty) {
+        _wsClient?.sendAskUserResponse(reqId, dismissed: true);
+      }
+      pendingQuestions.removeAt(index);
     }
   }
 

@@ -370,6 +370,56 @@ class GatewayHttpClient {
     }
   }
 
+  /// Updates System One (Laya) configuration toggles via POST /api/v1/s1/config.
+  Future<Map<String, dynamic>?> updateS1Config(Map<String, dynamic> payload) async {
+    try {
+      final base = GatewayConfig.getBaseUrl();
+      final uri = Uri.parse('$base/api/v1/s1/config');
+      final headers = await _authHeaders();
+      final res = await _client
+          .post(uri, headers: headers, body: jsonEncode(payload))
+          .timeout(const Duration(seconds: 10));
+      if (res.statusCode == 200) {
+        return _decodeBody(res) as Map<String, dynamic>;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Checks GitHub Releases for a newer OmnesAgent version via GET /api/v1/system/update/check.
+  Future<Map<String, dynamic>?> checkSystemUpdate({String mode = 'desktop'}) async {
+    try {
+      final base = GatewayConfig.getBaseUrl();
+      final uri = Uri.parse('$base/api/v1/system/update/check?mode=$mode');
+      final headers = await _authHeaders();
+      final res = await _client
+          .get(uri, headers: headers)
+          .timeout(const Duration(seconds: 15));
+      return _decodeBody(res) as Map<String, dynamic>?;
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+  }
+
+  /// Downloads and SHA-256-verifies a release update via POST /api/v1/system/update/apply.
+  Future<Map<String, dynamic>?> applySystemUpdate({String mode = 'desktop'}) async {
+    try {
+      final base = GatewayConfig.getBaseUrl();
+      final uri = Uri.parse('$base/api/v1/system/update/apply');
+      final headers = await _authHeaders();
+      final res = await _client
+          .post(
+            uri,
+            headers: headers,
+            body: jsonEncode({'confirm': true, 'mode': mode}),
+          )
+          .timeout(const Duration(seconds: 120));
+      return _decodeBody(res) as Map<String, dynamic>?;
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+  }
+
   /// Fetches model providers catalog via GET /api/v1/providers.
   Future<Map<String, dynamic>?> getModelProviders() async {
     try {

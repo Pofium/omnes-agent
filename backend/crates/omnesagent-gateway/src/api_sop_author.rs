@@ -619,12 +619,12 @@ fn authorize_sop_cancel(
             subject,
         ));
     }
-    let effective_client_ip = if state.trust_forwarded_headers {
-        super::forwarded_client_ip(headers)
-    } else {
-        Some(peer.ip())
-    };
-    if effective_client_ip.is_some_and(|ip| ip.is_loopback()) {
+    // `#12281`: a request arriving through a reverse proxy (carrying forwarded
+    // headers) is never treated as local even if the forwarded IP is loopback.
+    let has_forwarded_header = headers.contains_key("x-forwarded-for")
+        || headers.contains_key("x-real-ip")
+        || headers.contains_key("forwarded");
+    if peer.ip().is_loopback() && !(state.trust_forwarded_headers && has_forwarded_header) {
         return Ok(omnesagent_runtime::sop::approval::ApprovalPrincipal::cli(
             None,
         ));

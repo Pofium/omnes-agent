@@ -2759,9 +2759,70 @@ impl Default for FilesystemConfig {
     }
 }
 
-const FILESYSTEM_BROAD_ROOTS: [&str; 8] = [
-    "/", "/home", "/etc", "/var", "/proc", "/sys", "/dev", "/tmp",
+const FILESYSTEM_BROAD_ROOTS: [&str; 15] = [
+    "/",
+    "/home",
+    "/etc",
+    "/var",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/tmp",
+    "/users",
+    "/system",
+    "/library",
+    "/applications",
+    "/private/etc",
+    "/private/var",
+    "/private/tmp",
 ];
+
+const WINDOWS_BROAD_SYSTEM_DIRS: [&str; 5] = [
+    "windows",
+    "program files",
+    "program files (x86)",
+    "programdata",
+    "users",
+];
+
+/// Returns true if `path` denotes a broad Unix, macOS, or Windows system/profile root.
+fn is_broad_filesystem_root(path: &str) -> bool {
+    let trimmed_raw = path.trim();
+    let unified = trimmed_raw.replace('\\', "/");
+    let stripped = unified.trim_end_matches('/');
+
+    // Unix / macOS root or known system directory
+    let unix_norm = if stripped.is_empty() && !trimmed_raw.is_empty() {
+        "/".to_string()
+    } else {
+        stripped.to_ascii_lowercase()
+    };
+    if FILESYSTEM_BROAD_ROOTS.contains(&unix_norm.as_str()) {
+        return true;
+    }
+
+    // Windows drive-letter roots and broad system / user-profile roots
+    let bytes = stripped.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let rest = stripped[2..].trim_start_matches('/');
+        if rest.is_empty() {
+            // Bare drive root like `C:\`, `C:/`, `C:`
+            return true;
+        }
+        let lower_rest = rest.to_ascii_lowercase();
+        if WINDOWS_BROAD_SYSTEM_DIRS.contains(&lower_rest.as_str()) {
+            return true;
+        }
+        // User profile root like `C:\Users\<name>` (single segment under `Users`)
+        if let Some(after_users) = lower_rest.strip_prefix("users/") {
+            if !after_users.is_empty() && !after_users.contains('/') {
+                return true;
+            }
+        }
+    }
+
+    false
+}
 
 impl FilesystemConfig {
     /// Validate the filesystem listener configuration.
@@ -2770,9 +2831,7 @@ impl FilesystemConfig {
             anyhow::bail!("at least one path must be configured");
         }
         for path in &self.paths {
-            let trimmed = path.trim_end_matches('/');
-            let normalized = if trimmed.is_empty() { "/" } else { trimmed };
-            if !self.allow_broad_roots && FILESYSTEM_BROAD_ROOTS.contains(&normalized) {
+            if !self.allow_broad_roots && is_broad_filesystem_root(path) {
                 anyhow::bail!(
                     "path '{path}' is a broad system root; set allow_broad_roots = true to watch it"
                 );

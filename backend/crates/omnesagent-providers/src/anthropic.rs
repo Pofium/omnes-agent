@@ -88,6 +88,7 @@ pub struct AnthropicModelProvider {
     max_tokens: u32,
     timeout_secs: u64,
     cache_ttl: CacheTtl,
+    reasoning_effort: Option<String>,
     /// Memoized cleaned tool schemas: each registered schema is cleaned once
     /// per provider instance (not once per request) and the byte-stable
     /// result keeps the `cache_control` tools block identical across
@@ -148,6 +149,14 @@ struct NativeChatRequest {
     stream: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     thinking: Option<NativeThinkingConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_config: Option<NativeOutputConfig>,
+}
+
+/// Anthropic `output_config` request object (`{"effort": "low"|"medium"|"high"|"max"}`).
+#[derive(Debug, Clone, Serialize)]
+struct NativeOutputConfig {
+    effort: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -234,8 +243,34 @@ enum AnthropicThinkingStyle {
     Adaptive,
 }
 
+/// Normalize a model identifier for Anthropic family/generation matching:
+/// lowercases, strips gateway prefixes (`anthropic/`, `us.anthropic.`), and
+/// inspects the core model slug.
 fn anthropic_thinking_style(model: &str) -> AnthropicThinkingStyle {
-    if model.contains("claude-opus-4-7") || model.contains("claude-fable-5-1") {
+    let lower = model.trim().to_ascii_lowercase();
+    let after_slash = lower.rsplit('/').next().unwrap_or(lower.as_str());
+    let slug = after_slash
+        .strip_prefix("us.anthropic.")
+        .or_else(|| after_slash.strip_prefix("eu.anthropic."))
+        .or_else(|| after_slash.strip_prefix("apac.anthropic."))
+        .or_else(|| after_slash.strip_prefix("global.anthropic."))
+        .or_else(|| after_slash.strip_prefix("anthropic."))
+        .unwrap_or(after_slash);
+
+    if slug.contains("fable")
+        || slug.contains("mythos")
+        || slug.contains("claude-opus-4-7")
+        || slug.contains("claude-opus-4.7")
+        || slug.contains("claude-sonnet-4-7")
+        || slug.contains("claude-sonnet-4.7")
+        || slug.contains("claude-opus-4-8")
+        || slug.contains("claude-opus-4.8")
+        || slug.contains("claude-opus-4-9")
+        || slug.contains("claude-opus-4.9")
+        || slug.contains("claude-opus-5")
+        || slug.contains("claude-sonnet-5")
+        || slug.contains("claude-haiku-5")
+    {
         AnthropicThinkingStyle::Adaptive
     } else {
         AnthropicThinkingStyle::Budget
@@ -459,13 +494,14 @@ impl CacheControl {
     /// default needs no explicit `ttl` вЂ” so call sites can pass the
     /// resolved TTL unconditionally without perturbing default-config
     /// requests.
-    pub(crate) fn ephemeral_with_ttl(ttl: CacheTtl) -> Self {
+    pub(crate) fn ephemeral_with_ttl(ttl: CacheTtl) -> Option<Self> {
         match ttl {
-            CacheTtl::FiveMinutes => Self::ephemeral(),
-            CacheTtl::OneHour => Self {
+            CacheTtl::FiveMinutes => Some(Self::ephemeral()),
+            CacheTtl::OneHour => Some(Self {
                 cache_type: "ephemeral".to_string(),
                 ttl: Some("1h".to_string()),
-            },
+            }),
+            CacheTtl::Off => None,
         }
     }
 }
@@ -547,6 +583,7 @@ pub struct AnthropicBuilder {
     max_tokens: Option<u32>,
     timeout_secs: Option<u64>,
     cache_ttl: Option<CacheTtl>,
+    reasoning_effort: Option<String>,
 }
 
 impl AnthropicBuilder {
@@ -589,6 +626,14 @@ impl AnthropicBuilder {
         self
     }
 
+    /// Configure Anthropic `output_config.effort` (`low`, `medium`, `high`, `max`).
+    pub fn reasoning_effort(mut self, effort: Option<String>) -> Self {
+        self.reasoning_effort = effort
+            .map(|e| e.trim().to_ascii_lowercase())
+            .filter(|e| matches!(e.as_str(), "low" | "medium" | "high" | "max"));
+        self
+    }
+
     pub fn build(self) -> AnthropicModelProvider {
         AnthropicModelProvider {
             alias: self.alias,
@@ -601,6 +646,7 @@ impl AnthropicBuilder {
                 .timeout_secs
                 .unwrap_or(omnesagent_api::model_provider::BASELINE_TIMEOUT_SECS),
             cache_ttl: self.cache_ttl.unwrap_or_default(),
+            reasoning_effort: self.reasoning_effort,
             schema_cache: omnesagent_api::schema::SchemaCleanCache::new(),
         }
     }
@@ -617,6 +663,7 @@ impl AnthropicModelProvider {
             max_tokens: None,
             timeout_secs: None,
             cache_ttl: None,
+            reasoning_effort: None,
         }
     }
 
@@ -656,7 +703,7 @@ impl AnthropicModelProvider {
         let prefix = SystemBlock {
             block_type: "text".to_string(),
             text: "You are Claude Code, Anthropic's official CLI for Claude.".to_string(),
-            cache_control: Some(CacheControl::ephemeral_with_ttl(cache_ttl)),
+            cache_control: CacheControl::ephemeral_with_ttl(cache_ttl),
         };
         match system {
             Some(SystemPrompt::Blocks(mut blocks)) => {
@@ -668,7 +715,7 @@ impl AnthropicModelProvider {
                 SystemBlock {
                     block_type: "text".to_string(),
                     text: s,
-                    cache_control: Some(CacheControl::ephemeral_with_ttl(cache_ttl)),
+                    cache_control: CacheControl::ephemeral_with_ttl(cache_ttl),
                 },
             ])),
             None => Some(SystemPrompt::Blocks(vec![prefix])),
@@ -696,6 +743,9 @@ impl AnthropicModelProvider {
     /// OAuth, the identity prefix carry their own, so a request has at most
     /// four, which is Anthropic's limit.
     fn apply_cache_to_last_message(messages: &mut [NativeMessage], cache_ttl: CacheTtl) {
+        if matches!(cache_ttl, CacheTtl::Off) {
+            return;
+        }
         for message in messages.iter_mut().rev() {
             if Self::apply_cache_to_message(message, cache_ttl) {
                 return;
@@ -707,11 +757,14 @@ impl AnthropicModelProvider {
     /// whether one was found. A trailing markable block is just the first hit
     /// of the same backward scan that serves the fallback case.
     fn apply_cache_to_message(message: &mut NativeMessage, cache_ttl: CacheTtl) -> bool {
+        let Some(marker) = CacheControl::ephemeral_with_ttl(cache_ttl) else {
+            return false;
+        };
         for content in message.content.iter_mut().rev() {
             match content {
                 NativeContentOut::Text { cache_control, .. }
                 | NativeContentOut::ToolResult { cache_control, .. } => {
-                    *cache_control = Some(CacheControl::ephemeral_with_ttl(cache_ttl));
+                    *cache_control = Some(marker);
                     return true;
                 }
                 NativeContentOut::ToolUse { .. }
@@ -745,7 +798,7 @@ impl AnthropicModelProvider {
         // Cache the last tool definition (caches all tools); the tools
         // marker carries the configured cache entry lifetime.
         if let Some(last_tool) = native_tools.last_mut() {
-            last_tool.cache_control = Some(CacheControl::ephemeral_with_ttl(self.cache_ttl));
+            last_tool.cache_control = CacheControl::ephemeral_with_ttl(self.cache_ttl);
         }
 
         Some(native_tools)
@@ -780,10 +833,14 @@ impl AnthropicModelProvider {
                         .and_then(|s| s.as_str())
                         .filter(|s| !s.is_empty())
                         .map(|s| s.to_string());
-                    blocks.push(NativeContentOut::Thinking {
-                        thinking,
-                        signature,
-                    });
+                    // Anthropic rejects replayed thinking blocks that lack a signature
+                    // (e.g. from edited history or interrupted streams) with HTTP 400.
+                    if signature.is_some() {
+                        blocks.push(NativeContentOut::Thinking {
+                            thinking,
+                            signature,
+                        });
+                    }
                 }
             }
         }
@@ -1487,7 +1544,7 @@ impl AnthropicModelProvider {
             SystemPrompt::Blocks(vec![SystemBlock {
                 block_type: "text".to_string(),
                 text,
-                cache_control: Some(CacheControl::ephemeral_with_ttl(cache_ttl)),
+                cache_control: CacheControl::ephemeral_with_ttl(cache_ttl),
             }])
         });
 
@@ -2090,6 +2147,15 @@ impl AnthropicModelProvider {
         }
     }
 
+    /// Build Anthropic `output_config` when a valid reasoning effort is configured.
+    fn resolve_output_config(&self) -> Option<NativeOutputConfig> {
+        self.reasoning_effort
+            .as_ref()
+            .map(|effort| NativeOutputConfig {
+                effort: effort.clone(),
+            })
+    }
+
     fn http_client(&self) -> Client {
         omnesagent_config::schema::build_runtime_proxy_client_with_timeouts(
             "model_provider.anthropic",
@@ -2102,14 +2168,13 @@ impl AnthropicModelProvider {
     /// and buffered error bodies are bounded separately, while successful SSE
     /// bodies use the shared byte-idle timeout.
     fn streaming_http_client(&self) -> Result<Client, reqwest::Error> {
-        let builder = Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .read_timeout(STREAM_IDLE_TIMEOUT);
-        let builder = omnesagent_config::schema::apply_runtime_proxy_to_builder(
-            builder,
-            "model_provider.anthropic",
-        );
-        builder.build()
+        Ok(
+            omnesagent_config::schema::build_runtime_proxy_client_with_read_timeout(
+                "model_provider.anthropic",
+                STREAM_IDLE_TIMEOUT.as_secs(),
+                10,
+            ),
+        )
     }
 
     /// Build a streaming request body from a `NativeChatRequest`.
@@ -2541,6 +2606,7 @@ impl ModelProvider for AnthropicModelProvider {
             tool_choice: None,
             stream: None,
             thinking: None,
+            output_config: self.resolve_output_config(),
         };
 
         let mut request = self
@@ -2645,6 +2711,7 @@ impl ModelProvider for AnthropicModelProvider {
             tool_choice,
             stream: None,
             thinking: thinking_config,
+            output_config: self.resolve_output_config(),
         };
 
         let req = self
@@ -2842,6 +2909,7 @@ impl ModelProvider for AnthropicModelProvider {
                 tool_choice,
                 stream: None,
                 thinking: thinking_config,
+                output_config: self.resolve_output_config(),
             };
             // Serialize eagerly so the request body is owned and `'static`
             // across the async boundary.
@@ -2957,6 +3025,7 @@ impl ModelProvider for AnthropicModelProvider {
             tool_choice,
             stream: Some(true),
             thinking: thinking_config,
+            output_config: self.resolve_output_config(),
         };
 
         let body = match Self::build_streaming_request(&native_request) {
@@ -4128,6 +4197,7 @@ data: {\"type\":\"message_stop\"}\n\n";
             tool_choice: None,
             stream: None,
             thinking: None,
+            output_config: None,
         };
         let json = serde_json::to_string(&req).unwrap();
         assert!(json.contains("max_tokens"));
@@ -4149,6 +4219,7 @@ data: {\"type\":\"message_stop\"}\n\n";
             tool_choice: None,
             stream: None,
             thinking: None,
+            output_config: None,
         };
         let json = serde_json::to_string(&req).unwrap();
         assert!(
@@ -4174,18 +4245,98 @@ data: {\"type\":\"message_stop\"}\n\n";
     /// pre-TTL wire, and only the 1h lifetime adds the `ttl` field.
     #[test]
     fn cache_control_ttl_serialization_pinned() {
-        let five_minutes = CacheControl::ephemeral_with_ttl(CacheTtl::FiveMinutes);
+        let five_minutes = CacheControl::ephemeral_with_ttl(CacheTtl::FiveMinutes)
+            .expect("5m must emit a cache marker");
         assert_eq!(
             serde_json::to_string(&five_minutes).unwrap(),
             r#"{"type":"ephemeral"}"#,
             "5m must serialize exactly like the pre-TTL default marker"
         );
-        let one_hour = CacheControl::ephemeral_with_ttl(CacheTtl::OneHour);
+        let one_hour = CacheControl::ephemeral_with_ttl(CacheTtl::OneHour)
+            .expect("1h must emit a cache marker");
         assert_eq!(
             serde_json::to_string(&one_hour).unwrap(),
             r#"{"type":"ephemeral","ttl":"1h"}"#,
             "1h must emit exactly one added field, in declaration order"
         );
+        assert!(
+            CacheControl::ephemeral_with_ttl(CacheTtl::Off).is_none(),
+            "off must emit no cache_control marker"
+        );
+    }
+
+    #[test]
+    fn anthropic_thinking_style_covers_claude_47_55_fable_mythos_and_prefixes() {
+        for model in [
+            "claude-opus-4-7",
+            "claude-opus-4.7-20260101",
+            "anthropic/claude-opus-5-5-20260101-fast",
+            "us.anthropic.claude-opus-5-5-v1:0",
+            "claude-sonnet-5-0",
+            "claude-fable-5-1",
+            "anthropic/claude-mythos-1-0",
+        ] {
+            assert_eq!(
+                anthropic_thinking_style(model),
+                AnthropicThinkingStyle::Adaptive,
+                "{model} must use adaptive thinking"
+            );
+        }
+        for model in ["claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5"] {
+            assert_eq!(
+                anthropic_thinking_style(model),
+                AnthropicThinkingStyle::Budget,
+                "{model} must keep budget thinking"
+            );
+        }
+    }
+
+    #[test]
+    fn output_config_effort_serializes_when_configured() {
+        let provider = AnthropicModelProvider::builder("test")
+            .reasoning_effort(Some("HIGH".to_string()))
+            .build();
+        let cfg = provider
+            .resolve_output_config()
+            .expect("valid effort must resolve");
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(json, serde_json::json!({ "effort": "high" }));
+
+        let invalid = AnthropicModelProvider::builder("test")
+            .reasoning_effort(Some("invalid".to_string()))
+            .build();
+        assert!(invalid.resolve_output_config().is_none());
+    }
+
+    #[test]
+    fn unsigned_thinking_blocks_are_omitted_from_assistant_replay() {
+        let payload = serde_json::json!({
+            "content": "Let me check.",
+            "reasoning_content": format!(
+                "{}\n{}",
+                serde_json::json!({"thinking": "unsigned thought"}),
+                serde_json::json!({"thinking": "signed thought", "signature": "sig-abc"})
+            ),
+            "tool_calls": [{
+                "id": "call_1",
+                "name": "shell",
+                "arguments": "{}"
+            }]
+        })
+        .to_string();
+        let blocks = AnthropicModelProvider::parse_assistant_tool_call_message(&payload)
+            .expect("must parse assistant tool call");
+        let thinking_blocks: Vec<_> = blocks
+            .iter()
+            .filter_map(|b| match b {
+                NativeContentOut::Thinking {
+                    thinking,
+                    signature,
+                } => Some((thinking.as_str(), signature.as_deref())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(thinking_blocks, vec![("signed thought", Some("sig-abc"))]);
     }
 
     /// Collect every `cache_control` object in a serialized request body so
@@ -5041,6 +5192,7 @@ data: {\"type\":\"message_stop\"}\n\n";
             tool_choice: None,
             stream: None,
             thinking: None,
+            output_config: None,
         };
 
         let json = serde_json::to_string(&req).unwrap();
@@ -5069,6 +5221,7 @@ data: {\"type\":\"message_stop\"}\n\n";
             tool_choice: None,
             stream: None,
             thinking: None,
+            output_config: None,
         };
 
         let json = serde_json::to_string(&req).unwrap();
@@ -5234,6 +5387,7 @@ data: {\"type\":\"message_stop\"}\n\n";
             max_tokens: 4096,
             timeout_secs: 120,
             cache_ttl: CacheTtl::FiveMinutes,
+            reasoning_effort: None,
             schema_cache: omnesagent_api::schema::SchemaCleanCache::new(),
         };
 
@@ -6042,6 +6196,7 @@ data: {\"type\":\"message_stop\"}\n\n";
             max_tokens: 4096,
             timeout_secs: 120,
             cache_ttl: CacheTtl::FiveMinutes,
+            reasoning_effort: None,
             schema_cache: omnesagent_api::schema::SchemaCleanCache::new(),
         };
 
@@ -8473,6 +8628,7 @@ data: {\"type\":\"message_stop\"}\n\n";
                 budget_tokens: Some(1_024),
                 display: Some(ThinkingDisplay::Updates),
             }),
+            output_config: None,
         };
 
         let body = serde_json::to_value(&request).expect("serialize");
@@ -8794,6 +8950,7 @@ data: {\"type\":\"message_stop\"}\n\n";
                 budget_tokens: None,
                 display: Some(ThinkingDisplay::Updates),
             }),
+            output_config: None,
         };
 
         let body = serde_json::to_value(&request).expect("serialize");

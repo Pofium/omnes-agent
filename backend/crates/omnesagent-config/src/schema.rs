@@ -243,10 +243,6 @@ pub use claude_code_runner::*;
 mod codex_cli;
 pub use codex_cli::*;
 
-// Gemini CLI tool config (the `[gemini_cli]` section) lives in its own module;
-// re-exported here so `crate::schema::GeminiCliConfig` is unchanged.
-mod gemini_cli;
-pub use gemini_cli::*;
 
 // OpenCode CLI tool config (the `[opencode_cli]` section) lives in its own
 // module; re-exported here so `crate::schema::OpenCodeCliConfig` is unchanged.
@@ -1670,7 +1666,27 @@ mod tests {
 
     #[test]
     async fn filesystem_validate_rejects_broad_root_by_default() {
-        for root in ["/etc", "/proc", "/sys", "/dev", "/tmp"] {
+        for root in [
+            "/etc",
+            "/proc",
+            "/sys",
+            "/dev",
+            "/tmp",
+            "/Users",
+            "/System",
+            "/Library",
+            "/Applications",
+            "/private/etc",
+            "C:\\",
+            "D:/",
+            "C:",
+            "C:\\Windows",
+            "C:\\Program Files",
+            "C:\\Program Files (x86)",
+            "C:\\ProgramData",
+            "C:\\Users",
+            "C:\\Users\\alice",
+        ] {
             let cfg = FilesystemConfig {
                 enabled: true,
                 paths: vec![root.into()],
@@ -1682,6 +1698,16 @@ mod tests {
                 "root {root} must be rejected by default"
             );
         }
+    }
+
+    #[test]
+    async fn filesystem_validate_accepts_scoped_windows_subdir() {
+        let cfg = FilesystemConfig {
+            enabled: true,
+            paths: vec!["C:\\Users\\alice\\Documents\\inbox".into()],
+            ..FilesystemConfig::default()
+        };
+        assert!(cfg.validate().is_ok());
     }
 
     #[test]
@@ -4609,7 +4635,6 @@ auto_save = true
             claude_code: ClaudeCodeConfig::default(),
             claude_code_runner: ClaudeCodeRunnerConfig::default(),
             codex_cli: CodexCliConfig::default(),
-            gemini_cli: GeminiCliConfig::default(),
             opencode_cli: OpenCodeCliConfig::default(),
             sop: SopConfig::default(),
             shell_tool: ShellToolConfig::default(),
@@ -5673,7 +5698,6 @@ default_temperature = 0.7
             claude_code: ClaudeCodeConfig::default(),
             claude_code_runner: ClaudeCodeRunnerConfig::default(),
             codex_cli: CodexCliConfig::default(),
-            gemini_cli: GeminiCliConfig::default(),
             opencode_cli: OpenCodeCliConfig::default(),
             sop: SopConfig::default(),
             shell_tool: ShellToolConfig::default(),
@@ -9724,10 +9748,7 @@ api_token = "tok"
                 .expect("system clock should be after unix epoch")
                 .as_nanos()
         );
-        let cache_key = format!(
-            "{}|timeout=none|connect_timeout=10|read_timeout=300",
-            service_key.trim().to_ascii_lowercase(),
-        );
+        let cache_key = runtime_proxy_read_timeout_cache_key(&service_key, 300, 10);
 
         clear_runtime_proxy_client_cache();
         assert!(!runtime_proxy_cache_contains(&cache_key));

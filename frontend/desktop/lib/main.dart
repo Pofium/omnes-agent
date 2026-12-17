@@ -6,6 +6,7 @@ import 'package:get_storage/get_storage.dart';
 import 'package:omnes_shared/omnes_shared.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'core/testing/test_bridge.dart';
 import 'features/splash/desktop_splash_screen.dart';
 import 'theme/desktop_theme.dart';
 import 'utils/desktop_i18n.dart';
@@ -15,15 +16,20 @@ void main() async {
   await windowManager.ensureInitialized();
   await GetStorage.init();
   DesktopI18n.init();
-  Get.put(DesktopThemeController());
+  final themeController = Get.put(DesktopThemeController());
 
   runApp(const OmnesDesktopApp());
+  if (kEnableOmnesTestBridge) {
+    await OmnesTestBridge.instance.start();
+  }
 
-  const windowOptions = WindowOptions(
-    size: Size(1360, 860),
-    minimumSize: Size(1024, 640),
+  final windowOptions = WindowOptions(
+    size: const Size(1360, 860),
+    minimumSize: const Size(1024, 640),
     center: true,
-    backgroundColor: Color(0xFF0D1117),
+    backgroundColor: themeController.isDarkMode.value
+        ? DesktopTheme.bgSidebarDark
+        : DesktopTheme.bgSidebarLight,
     skipTaskbar: false,
     titleBarStyle: TitleBarStyle.normal,
     title: 'OmnesAgent Desktop ADE',
@@ -42,16 +48,19 @@ class OmnesDesktopApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GetMaterialApp(
-      title: 'OmnesAgent Desktop ADE',
-      debugShowCheckedModeBanner: false,
-      theme: DesktopTheme.lightTheme,
-      darkTheme: DesktopTheme.darkTheme,
-      themeMode: ThemeMode.dark,
-      translations: LocalString(),
-      locale: const Locale('ru', 'RU'),
-      fallbackLocale: const Locale('en', 'US'),
-      home: const DesktopSplashScreen(),
+    return RepaintBoundary(
+      key: OmnesTestBridge.rootRepaintKey,
+      child: GetMaterialApp(
+        title: 'OmnesAgent Desktop ADE',
+        debugShowCheckedModeBanner: false,
+        theme: DesktopTheme.lightTheme,
+        darkTheme: DesktopTheme.darkTheme,
+        themeMode: DesktopThemeController.to.themeMode,
+        translations: LocalString(),
+        locale: const Locale('ru', 'RU'),
+        fallbackLocale: const Locale('en', 'US'),
+        home: const DesktopSplashScreen(),
+      ),
     );
   }
 }

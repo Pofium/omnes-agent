@@ -1,6 +1,7 @@
 // Umbrella export file for omnes_shared package.
 
 export 'core/chat/slash_commands.dart';
+export 'core/testing/omnes_test_keys.dart';
 export 'core/gateway/gateway_config.dart';
 export 'core/gateway/secret_map_logic.dart';
 export 'core/gateway/gateway_http.dart';
@@ -31,6 +32,9 @@ export 'model/notification_model/notification_model.dart';
 export 'model/schedule/schedule_model.dart';
 export 'model/workspace_entry.dart';
 export 'model/session_info.dart';
+export 'model/subagent_status.dart';
+export 'model/system_one_state.dart';
+export 'model/update_info.dart';
 export 'model/permission_mode.dart';
 export 'model/goal_status.dart';
 export 'model/diff_badge_info.dart';

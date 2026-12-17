@@ -1030,7 +1030,7 @@ impl OpenAiCompatibleModelProvider {
             let builder = self.add_tls_cert_to_builder(builder);
             let builder = omnesagent_config::schema::apply_runtime_proxy_to_builder(
                 builder,
-                "provider.compatible",
+                "model_provider.compatible",
             );
             return builder.build().unwrap_or_else(|error| {
                 ::omnesagent_log::record!(
@@ -1046,12 +1046,22 @@ impl OpenAiCompatibleModelProvider {
             });
         }
 
+        if self.opencode_session_value().is_none() {
+            return omnesagent_config::schema::build_runtime_proxy_client_with_read_timeout(
+                "model_provider.compatible",
+                super::stream_idle_timeout(self.timeout_secs).duration().as_secs(),
+                10,
+            );
+        }
+
         let builder = Client::builder()
             .connect_timeout(std::time::Duration::from_secs(10))
             .read_timeout(super::stream_idle_timeout(self.timeout_secs).duration());
         let builder = crate::opencode_session::restrict_redirects(builder, &endpoint);
-        let builder =
-            omnesagent_config::schema::apply_runtime_proxy_to_builder(builder, "provider.compatible");
+        let builder = omnesagent_config::schema::apply_runtime_proxy_to_builder(
+            builder,
+            "model_provider.compatible",
+        );
         builder.build().unwrap_or_else(|error| {
             ::omnesagent_log::record!(
                 WARN,
@@ -1231,8 +1241,11 @@ impl OpenAiCompatibleModelProvider {
             || id.starts_with("o4-")
             || (id.starts_with("gpt-5") && !is_gpt5_chat_latest);
         let is_likely_codex_supported = id.contains("codex") && id.starts_with("gpt-");
+        let is_minimax_reasoning =
+            id.starts_with("minimax-m4") || id.starts_with("minimax-m2");
 
-        (is_openai_reasoning_model || is_likely_codex_supported).then(|| effort.clone())
+        (is_openai_reasoning_model || is_likely_codex_supported || is_minimax_reasoning)
+            .then(|| effort.clone())
     }
 
     async fn resolve_credential(&self) -> anyhow::Result<Option<String>> {
@@ -1344,6 +1357,9 @@ impl MessageContent {
     /// turn's rolling breakpoint. Empty text is never marked, because the
     /// wire format rejects empty text blocks that carry `cache_control`.
     fn apply_cache_control(&mut self, cache_ttl: CacheTtl) -> bool {
+        let Some(marker) = crate::anthropic::CacheControl::ephemeral_with_ttl(cache_ttl) else {
+            return false;
+        };
         match self {
             MessageContent::Text(text) => {
                 if text.is_empty() {
@@ -1351,9 +1367,7 @@ impl MessageContent {
                 }
                 *self = MessageContent::Parts(vec![MessagePart::Text {
                     text: std::mem::take(text),
-                    cache_control: Some(crate::anthropic::CacheControl::ephemeral_with_ttl(
-                        cache_ttl,
-                    )),
+                    cache_control: Some(marker),
                 }]);
                 true
             }
@@ -1365,9 +1379,7 @@ impl MessageContent {
                     } = part
                         && !text.is_empty()
                     {
-                        *cache_control = Some(crate::anthropic::CacheControl::ephemeral_with_ttl(
-                            cache_ttl,
-                        ));
+                        *cache_control = Some(marker);
                         return true;
                     }
                 }
@@ -2397,7 +2409,28 @@ fn sse_bytes_to_events_for_contract(
 
                             if let Some(deltas) = choice.delta.tool_calls.as_ref() {
                                 for delta in deltas {
-                                    let index = delta.index.unwrap_or(tool_calls.len());
+                                    // Preserve streaming tool arguments when a provider omits `index`
+                                    // on continuation chunks (#12110): only start a new slot when an
+                                    // explicit `id` or `function.name` is present (or no slot exists).
+                                    let index = match delta.index {
+                                        Some(idx) => idx,
+                                        None => {
+                                            let starts_new = delta
+                                                .id
+                                                .as_deref()
+                                                .is_some_and(|id| !id.is_empty())
+                                                || delta
+                                                    .function
+                                                    .as_ref()
+                                                    .and_then(|f| f.name.as_deref())
+                                                    .is_some_and(|name| !name.is_empty());
+                                            if tool_calls.is_empty() || starts_new {
+                                                tool_calls.len()
+                                            } else {
+                                                tool_calls.len() - 1
+                                            }
+                                        }
+                                    };
                                     if index >= tool_calls.len() {
                                         tool_calls.resize_with(index + 1, Default::default);
                                     }
@@ -2444,6 +2477,13 @@ fn sse_bytes_to_events_for_contract(
                     return;
                 }
             }
+        }
+
+        // Accept a complete `data: [DONE]` sentinel at EOF without a trailing newline (#12277).
+        if !saw_completion
+            && buffer.trim().strip_prefix("data:").map(str::trim) == Some("[DONE]")
+        {
+            saw_completion = true;
         }
 
         if !emitted_tool_calls {

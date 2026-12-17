@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.omnesproducts.OmnesAgent</id>
+  <name>OmnesAgent</name>
+  <summary>Personal AI Agent Workstation (Desktop ADE + Rust Gateway)</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <description>
+    <p>
+      OmnesAgent is a personal single-operator AI workstation combining a native
+      Flutter desktop client with a high-performance Rust agent gateway, persistent
+      AST memory (ob2h), and local/cloud LLM providers.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.omnesproducts.OmnesAgent.desktop</launchable>
+  <url type="homepage">https://github.com/Pofium/omnes-agent</url>
+  <content_rating type="oars-1.1" />
+</component>

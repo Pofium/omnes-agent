@@ -501,7 +501,7 @@ impl BrowserTool {
         let mut cmd = self.agent_browser_command();
 
         // Add --json for machine-readable output
-        cmd.args(args).arg("--json");
+        cmd.args(args).arg("--json").kill_on_drop(true);
 
         ::omnesagent_log::record!(
             DEBUG,
@@ -509,11 +509,17 @@ impl BrowserTool {
             &format!("Running: agent-browser {} --json", args.join(" "))
         );
 
-        let output = cmd
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .await?;
+        const AGENT_BROWSER_TIMEOUT_SECS: u64 = 60;
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(AGENT_BROWSER_TIMEOUT_SECS),
+            cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).output(),
+        )
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "agent-browser command timed out after {AGENT_BROWSER_TIMEOUT_SECS}s"
+            )
+        })??;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);

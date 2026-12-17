@@ -222,7 +222,7 @@ impl WebSearchTool {
             return Err(http_search_failure("duckduckgo", status));
         }
 
-        let html = response.text().await?;
+        let html = read_bounded_response_text(response, "duckduckgo").await?;
         let html_contains_block = contains_ascii_case_insensitive(&html, "/wr.do?")
             || contains_ascii_case_insensitive(&html, "anomaly-modal");
         if let Some(message) =
@@ -309,7 +309,7 @@ impl WebSearchTool {
             return Err(http_search_failure("brave", response.status()));
         }
 
-        let json: serde_json::Value = response.json().await?;
+        let json: serde_json::Value = read_bounded_response_json(response, "brave").await?;
         self.parse_brave_results(&json, query)
     }
 
@@ -440,7 +440,7 @@ impl WebSearchTool {
             return Err(http_search_failure("tavily", response.status()));
         }
 
-        let json: serde_json::Value = response.json().await?;
+        let json: serde_json::Value = read_bounded_response_json(response, "tavily").await?;
         self.parse_tavily_results(&json, query)
     }
 
@@ -594,7 +594,7 @@ impl WebSearchTool {
             return Err(http_search_failure("jina", response.status()));
         }
 
-        let json: serde_json::Value = response.json().await?;
+        let json: serde_json::Value = read_bounded_response_json(response, "jina").await?;
         self.parse_jina_results(&json, query)
     }
 
@@ -748,7 +748,7 @@ impl WebSearchTool {
             return Err(http_search_failure("bocha", status));
         }
 
-        let json: serde_json::Value = response.json().await?;
+        let json: serde_json::Value = read_bounded_response_json(response, "bocha").await?;
         self.parse_bocha_results(&json, query)
     }
 
@@ -942,6 +942,25 @@ impl WebSearchTool {
             })
     }
 
+/// Attach an optional private CA certificate PEM for local SearXNG instances
+/// when `SEARXNG_CA_CERT_PATH` is configured (#12894).
+fn apply_searxng_ca_cert(
+    builder: reqwest::ClientBuilder,
+) -> anyhow::Result<reqwest::ClientBuilder> {
+    let Some(ca_path) = std::env::var("SEARXNG_CA_CERT_PATH")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(builder);
+    };
+    let pem = std::fs::read(&ca_path)
+        .map_err(|e| anyhow::anyhow!("Failed to read SEARXNG_CA_CERT_PATH '{ca_path}': {e}"))?;
+    let cert = reqwest::Certificate::from_pem(&pem)
+        .map_err(|e| anyhow::anyhow!("Invalid PEM in SEARXNG_CA_CERT_PATH '{ca_path}': {e}"))?;
+    Ok(builder.add_root_certificate(cert))
+}
+
     async fn search_searxng(&self, query: &str) -> anyhow::Result<String> {
         let instance_url = self.resolve_searxng_instance_url()?;
         let base_url = instance_url.trim_end_matches('/');
@@ -955,6 +974,7 @@ impl WebSearchTool {
         let builder = reqwest::Client::builder()
             .timeout(Duration::from_secs(self.timeout_secs))
             .user_agent("OmnesAgent/1.0");
+        let builder = Self::apply_searxng_ca_cert(builder)?;
         let builder =
             omnesagent_config::schema::apply_runtime_proxy_to_builder(builder, "tool.web_search");
         let client = builder.build()?;
@@ -969,7 +989,7 @@ impl WebSearchTool {
             return Err(http_search_failure("searxng", response.status()));
         }
 
-        let json: serde_json::Value = response.json().await?;
+        let json: serde_json::Value = read_bounded_response_json(response, "searxng").await?;
         self.parse_searxng_results(&json, query)
     }
 
@@ -1056,6 +1076,52 @@ const TRUNCATED_RESULTS_NOTE_KEY: &str = "tool-web-search-tool-note-truncated-re
 /// the output to be cut, so the model knows the list it sees is partial.
 static TRUNCATED_RESULTS_NOTE: LazyLock<String> =
     LazyLock::new(|| crate::i18n::get_required_tool_string(TRUNCATED_RESULTS_NOTE_KEY));
+
+/// Hard cap on HTTP response bodies read from any web search provider (#13236).
+const MAX_WEB_SEARCH_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+
+/// Read a `reqwest::Response` body in chunks up to `max_bytes`, failing closed
+/// if the provider sends an oversized payload (OOM/DoS guard, #13236).
+async fn read_bounded_response_bytes(
+    mut response: reqwest::Response,
+    provider: &str,
+    max_bytes: usize,
+) -> anyhow::Result<Vec<u8>> {
+    if let Some(len) = response.content_length()
+        && len > max_bytes as u64
+    {
+        anyhow::bail!(
+            "{provider} search response body exceeds {max_bytes}-byte limit ({len} bytes)"
+        );
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if bytes.len().saturating_add(chunk.len()) > max_bytes {
+            anyhow::bail!(
+                "{provider} search response body exceeds {max_bytes}-byte limit"
+            );
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+async fn read_bounded_response_text(
+    response: reqwest::Response,
+    provider: &str,
+) -> anyhow::Result<String> {
+    let bytes = read_bounded_response_bytes(response, provider, MAX_WEB_SEARCH_RESPONSE_BYTES).await?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+async fn read_bounded_response_json(
+    response: reqwest::Response,
+    provider: &str,
+) -> anyhow::Result<serde_json::Value> {
+    let bytes = read_bounded_response_bytes(response, provider, MAX_WEB_SEARCH_RESPONSE_BYTES).await?;
+    serde_json::from_slice(&bytes)
+        .map_err(|e| anyhow::anyhow!("{provider} search returned invalid JSON: {e}"))
+}
 
 /// Cap one provider-supplied body string, appending a visible `...` marker
 /// when text was dropped.

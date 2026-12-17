@@ -52,3 +52,10 @@ decision recorded in `PLAN_FILE_EDITOR_ZED.md` §2/§11.12, Zed is used as a
 behavioral reference; no GPL source is vendored. The Apache-2.0 `sum_tree` crate
 may be vendored later (`omnesagent-editor/vendor/sum_tree`) if the Zed-style
 display-map model is adopted (phase F1+); it will be registered here.
+
+## Goose (architectural patterns adapted)
+
+- **Location:** `backend/crates/omnesagent-runtime/src/agent/turn/{moim.rs,thinking_recovery.rs,repetition.rs}` (and subsequent S8 modules).
+- **Upstream:** <https://github.com/block/goose> (Block Goose agent runtime).
+- **License:** Apache-2.0.
+- **Local changes:** clean Rust adaptation of Goose's MOIM (`<turn-context>`/`<turn-budget>`), `ThinkingRecovery`, `RepetitionInspector`, `ToolInspectionManager`, and `StateMachine` patterns to OmnesAgent's turn engine.

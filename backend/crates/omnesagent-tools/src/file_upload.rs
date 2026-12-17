@@ -249,6 +249,18 @@ impl Tool for FileUploadTool {
                 ),
             });
         }
+        // `#12151`: uploading a file reads its contents, so a write-only root
+        // must be refused.
+        if !self.security.is_resolved_path_readable(&resolved_path) {
+            return Ok(ToolResult {
+                success: false,
+                output: ToolOutput::default(),
+                error: Some(format!(
+                    "Path is not readable by security policy (write-only root): {}",
+                    resolved_path.display()
+                )),
+            });
+        }
 
         let metadata = match tokio::fs::metadata(&resolved_path).await {
             Ok(m) => m,

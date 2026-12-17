@@ -7000,6 +7000,7 @@ dependencies = [
  "rand 0.10.1",
  "rand_core 0.6.4",
  "rcgen",
+ "reqwest 0.12.28",
  "rusqlite",
  "rustls",
  "schemars",
@@ -7442,6 +7443,19 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "omnesagent-test-mcp"
+version = "0.8.4"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "png",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

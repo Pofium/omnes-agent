@@ -1,0 +1,25 @@
+id: org.omnesproducts.OmnesAgent
+runtime: org.freedesktop.Platform
+runtime-version: "24.08"
+sdk: org.freedesktop.Sdk
+command: omnesagent-desktop
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=network
+  - --share=ipc
+  - --device=dri
+  - --filesystem=home
+modules:
+  - name: omnesagent-bundle
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/opt/omnesagent /app/bin /app/share/applications /app/share/metainfo /app/share/icons/hicolor/scalable/apps
+      - cp -R bundle/* /app/opt/omnesagent/
+      - install -Dm755 omnesagent-wrapper.sh /app/bin/omnesagent-desktop
+      - install -Dm644 org.omnesproducts.OmnesAgent.desktop /app/share/applications/org.omnesproducts.OmnesAgent.desktop
+      - install -Dm644 org.omnesproducts.OmnesAgent.metainfo.xml /app/share/metainfo/org.omnesproducts.OmnesAgent.metainfo.xml
+      - install -Dm644 org.omnesproducts.OmnesAgent.svg /app/share/icons/hicolor/scalable/apps/org.omnesproducts.OmnesAgent.svg
+    sources:
+      - type: dir
+        path: staging

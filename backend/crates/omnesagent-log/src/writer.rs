@@ -379,8 +379,14 @@ fn write_one(state: &Arc<WorkerState>, value: &Value) -> Result<()> {
         maybe_rotate_for_date(state)?;
     }
     let mut file = open_active_file(state)?;
+    // If the file ended mid-line (e.g. from a prior crash), separate the new
+    // JSONL record with a leading newline so it is never glued to a corrupt tail (#12736).
+    let needs_leading_newline = file_ends_without_newline(&state.policy.path);
     {
         let mut writer = BufWriter::new(&mut file);
+        if needs_leading_newline {
+            writer.write_all(b"\n").context("separating incomplete tail line")?;
+        }
         write_jsonl_line(&mut writer, value)?;
         writer.flush()?;
     }
@@ -673,17 +679,25 @@ fn trim_to_last_entries(state: &Arc<WorkerState>) -> Result<()> {
 
         let in_file = fs::File::open(&state.policy.path)
             .with_context(|| format!("opening log for trim: {}", state.policy.path.display()))?;
-        let reader = BufReader::new(in_file);
+        let mut reader = BufReader::new(in_file);
 
+        // Use byte-level reads so corrupt/non-UTF-8 lines never abort rolling trim (#12731).
         let mut index: usize = 0;
-        for line in reader.lines() {
-            let line = line.context("reading log line during trim")?;
-            if line.trim().is_empty() {
+        let mut line_buf = Vec::new();
+        loop {
+            line_buf.clear();
+            let read = reader
+                .read_until(b'\n', &mut line_buf)
+                .context("reading log line during trim")?;
+            if read == 0 {
+                break;
+            }
+            let trimmed = trim_line_bytes(&line_buf);
+            if trimmed.is_empty() {
                 continue;
             }
             if index >= skip {
-                out.write_all(line.as_bytes())
-                    .context("writing trim line")?;
+                out.write_all(trimmed).context("writing trim line")?;
                 out.write_all(b"\n").context("writing trim newline")?;
             }
             index += 1;
@@ -711,14 +725,58 @@ fn trim_to_last_entries(state: &Arc<WorkerState>) -> Result<()> {
     Ok(())
 }
 
+fn trim_line_bytes(mut bytes: &[u8]) -> &[u8] {
+    while let Some((&last, rest)) = bytes.split_last() {
+        if last == b'\n' || last == b'\r' || last == b' ' || last == b'\t' {
+            bytes = rest;
+        } else {
+            break;
+        }
+    }
+    while let Some((&first, rest)) = bytes.split_first() {
+        if first == b' ' || first == b'\t' {
+            bytes = rest;
+        } else {
+            break;
+        }
+    }
+    bytes
+}
+
+/// Returns true if `path` exists, is non-empty, and its final byte is not `\n`.
+fn file_ends_without_newline(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = fs::File::open(path) else {
+        return false;
+    };
+    let Ok(len) = f.metadata().map(|m| m.len()) else {
+        return false;
+    };
+    if len == 0 {
+        return false;
+    }
+    if f.seek(SeekFrom::End(-1)).is_err() {
+        return false;
+    }
+    let mut last = [0u8; 1];
+    f.read_exact(&mut last).is_ok() && last[0] != b'\n'
+}
+
 fn count_nonempty_lines(path: &Path) -> Result<usize> {
     let file = fs::File::open(path)
         .with_context(|| format!("opening log to count lines: {}", path.display()))?;
-    let reader = BufReader::new(file);
+    let mut reader = BufReader::new(file);
     let mut n = 0usize;
-    for line in reader.lines() {
-        let line = line.context("reading log line for count")?;
-        if !line.trim().is_empty() {
+    let mut line_buf = Vec::new();
+    loop {
+        line_buf.clear();
+        let read = reader
+            .read_until(b'\n', &mut line_buf)
+            .context("reading log line for count")?;
+        if read == 0 {
+            break;
+        }
+        if !trim_line_bytes(&line_buf).is_empty() {
             n += 1;
         }
     }

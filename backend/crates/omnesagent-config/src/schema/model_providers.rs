@@ -1734,33 +1734,6 @@ pub struct GeminiModelProviderConfig {
     pub oauth_project: Option<String>,
 }
 
-// ── Gemini CLI (subprocess wrapper) ──
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum GeminiCliEndpoint {
-    #[default]
-    LocalSubprocess,
-}
-impl ModelEndpoint for GeminiCliEndpoint {
-    fn uri(&self) -> &'static str {
-        // Subprocess — no remote endpoint. Sentinel for trait conformity.
-        "subprocess://gemini-cli"
-    }
-}
-#[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
-#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
-#[prefix = "providers.models.gemini_cli"]
-pub struct GeminiCliModelProviderConfig {
-    #[nested]
-    #[serde(flatten)]
-    pub base: ModelProviderConfig,
-    /// Path to the `gemini` CLI binary. Falls back to `gemini` (PATH lookup).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub binary_path: Option<String>,
-}
-
 // ── Grok Build CLI (subprocess wrapper) ──
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Configurable)]
@@ -2481,7 +2454,6 @@ impl_default_family_endpoint! {
     QianfanModelProviderConfig,
     BaichuanModelProviderConfig,
     GeminiModelProviderConfig,
-    GeminiCliModelProviderConfig,
     GrokCliModelProviderConfig,
     LmstudioModelProviderConfig,
     LlamacppModelProviderConfig,

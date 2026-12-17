@@ -54,6 +54,48 @@ impl PluginEventEnvelope {
     }
 }
 
+/// Host-mediated wake dispatch request emitted by a plugin (`dispatch.wake`, #12440).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginDispatchWake {
+    instance: PluginInstanceId,
+    reason: String,
+}
+
+impl PluginDispatchWake {
+    #[must_use]
+    pub fn new(instance: PluginInstanceId, reason: impl Into<String>) -> Self {
+        Self {
+            instance,
+            reason: reason.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn instance_id(&self) -> &PluginInstanceId {
+        &self.instance
+    }
+
+    #[must_use]
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+}
+
+/// Observe-only turn completion payload surfaced to plugin observers (#12823).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginTurnObservation {
+    pub instance: PluginInstanceId,
+    pub turn_id: String,
+    pub succeeded: bool,
+    pub summary: String,
+}
+
+/// Read-only observer interface for turn completion events (#12823).
+#[async_trait]
+pub trait PluginTurnObserver: Send + Sync {
+    async fn on_turn_completed(&self, observation: &PluginTurnObservation);
+}
+
 /// A transient host-resolved view of where one event is allowed to go.
 ///
 /// The route is bound to the exact canonical instance ID requested from the

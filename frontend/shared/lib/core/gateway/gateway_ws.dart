@@ -141,6 +141,17 @@ class GatewayWsClient {
     return true;
   }
 
+  /// Sends a mid-turn steering clarification without aborting the active run.
+  bool sendSteer(String message) {
+    if (!isConnected) return false;
+    final payload = jsonEncode({
+      'type': 'steer',
+      'content': message,
+    });
+    _channel!.sink.add(payload);
+    return true;
+  }
+
   /// Aborts active generation over WebSocket.
   bool abort() {
     if (!isConnected) return false;
@@ -158,6 +169,23 @@ class GatewayWsClient {
       'type': 'approval_response',
       'request_id': requestId,
       'decision': decision,
+    });
+    _channel!.sink.add(payload);
+    return true;
+  }
+
+  /// Sends operator answer or dismissal for an interactive `ask_user` prompt (#12886, #11815).
+  bool sendAskUserResponse(
+    String requestId, {
+    String? answer,
+    bool dismissed = false,
+  }) {
+    if (!isConnected) return false;
+    final payload = jsonEncode({
+      'type': 'ask_user_response',
+      'request_id': requestId,
+      'answer': dismissed ? null : answer,
+      'dismissed': dismissed,
     });
     _channel!.sink.add(payload);
     return true;

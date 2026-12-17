@@ -293,6 +293,7 @@ impl Memory for MarkdownMemory {
                 b.score
                     .partial_cmp(&a.score)
                     .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| b.timestamp.as_str().cmp(a.timestamp.as_str()))
             }
         });
         scored.truncate(limit);

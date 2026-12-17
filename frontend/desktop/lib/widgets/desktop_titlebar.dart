@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:get/get.dart';
+import 'package:omnes_shared/omnes_shared.dart';
 import '../theme/desktop_theme.dart';
 
 class DesktopTitleBar extends StatelessWidget {
@@ -181,6 +182,7 @@ class DesktopTitleBar extends StatelessWidget {
           Obx(() {
             final isDark = DesktopThemeController.to.isDarkMode.value;
             return IconButton(
+              key: OmnesTestKeys.themeToggleBtn,
               tooltip: isDark ? 'Переключить на светлую тему' : 'Переключить на тёмную тему',
               icon: Icon(
                 isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,

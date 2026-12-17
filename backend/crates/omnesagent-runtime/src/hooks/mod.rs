@@ -1,4 +1,5 @@
 pub mod builtin;
+pub mod open_plugins;
 mod runner;
 mod traits;
 

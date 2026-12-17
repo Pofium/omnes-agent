@@ -323,77 +323,125 @@ impl OpenRouterModelProvider {
     }
 
     fn convert_messages(messages: &[ChatMessage]) -> Vec<NativeMessage> {
-        messages
-            .iter()
-            .map(|m| {
-                if m.role == "assistant"
-                    && let Ok(value) = serde_json::from_str::<serde_json::Value>(&m.content)
-                    && let Some(tool_calls_value) = value.get("tool_calls")
-                    && let Ok(parsed_calls) =
-                        serde_json::from_value::<Vec<ProviderToolCall>>(tool_calls_value.clone())
-                {
-                    let tool_calls = parsed_calls
-                        .into_iter()
-                        .map(|tc| {
-                            let name = tc.name;
-                            NativeToolCall {
-                                id: Some(tc.id),
-                                kind: Some("function".to_string()),
-                                function: NativeFunctionCall {
-                                    arguments: crate::compatible::sanitize_tool_arguments(
-                                        &name,
-                                        &tc.arguments,
-                                    ),
-                                    name,
-                                },
-                            }
-                        })
-                        .collect::<Vec<_>>();
-                    let content = crate::request_payload::non_empty_string_field(&value, "content")
-                        .map(MessageContent::Text);
-                    let reasoning_content = value
-                        .get("reasoning_content")
-                        .and_then(serde_json::Value::as_str)
-                        .map(ToString::to_string);
-                    return NativeMessage {
-                        role: "assistant".to_string(),
-                        content,
-                        tool_call_id: None,
-                        tool_calls: Some(tool_calls),
-                        reasoning_content,
-                    };
-                }
+        let mut out = Vec::with_capacity(messages.len());
+        let mut pending_tool_images: Vec<String> = Vec::new();
 
-                if m.role == "tool"
-                    && let Ok(value) = serde_json::from_str::<serde_json::Value>(&m.content)
-                {
-                    let tool_call_id = value
-                        .get("tool_call_id")
-                        .and_then(serde_json::Value::as_str)
-                        .map(ToString::to_string);
-                    let content = value
-                        .get("content")
-                        .and_then(serde_json::Value::as_str)
-                        .map(|value| MessageContent::Text(value.to_string()))
-                        .or_else(|| Some(MessageContent::Text(m.content.clone())));
-                    return NativeMessage {
-                        role: "tool".to_string(),
-                        content,
-                        tool_call_id,
-                        tool_calls: None,
-                        reasoning_content: None,
-                    };
-                }
+        let flush_tool_images = |out: &mut Vec<NativeMessage>, images: &mut Vec<String>| {
+            if images.is_empty() {
+                return;
+            }
+            let mut parts = Vec::with_capacity(images.len() + 1);
+            parts.push(MessagePart::Text {
+                text: "Images returned by the preceding tool call(s):".to_string(),
+                cache_control: None,
+            });
+            for url in images.drain(..) {
+                parts.push(MessagePart::ImageUrl {
+                    image_url: ImageUrlPart { url },
+                });
+            }
+            out.push(NativeMessage {
+                role: "user".to_string(),
+                content: Some(MessageContent::Parts(parts)),
+                tool_call_id: None,
+                tool_calls: None,
+                reasoning_content: None,
+            });
+        };
 
-                NativeMessage {
-                    role: m.role.clone(),
-                    content: Some(Self::to_message_content(&m.role, &m.content)),
+        for m in messages {
+            if m.role != "tool" {
+                flush_tool_images(&mut out, &mut pending_tool_images);
+            }
+
+            if m.role == "assistant"
+                && let Ok(value) = serde_json::from_str::<serde_json::Value>(&m.content)
+                && let Some(tool_calls_value) = value.get("tool_calls")
+                && let Ok(parsed_calls) =
+                    serde_json::from_value::<Vec<ProviderToolCall>>(tool_calls_value.clone())
+            {
+                let tool_calls = parsed_calls
+                    .into_iter()
+                    .map(|tc| {
+                        let name = tc.name;
+                        NativeToolCall {
+                            id: Some(tc.id),
+                            kind: Some("function".to_string()),
+                            function: NativeFunctionCall {
+                                arguments: crate::compatible::sanitize_tool_arguments(
+                                    &name,
+                                    &tc.arguments,
+                                ),
+                                name,
+                            },
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                let content = crate::request_payload::non_empty_string_field(&value, "content")
+                    .map(MessageContent::Text);
+                let reasoning_content = value
+                    .get("reasoning_content")
+                    .and_then(serde_json::Value::as_str)
+                    .map(ToString::to_string);
+                out.push(NativeMessage {
+                    role: "assistant".to_string(),
+                    content,
                     tool_call_id: None,
+                    tool_calls: Some(tool_calls),
+                    reasoning_content,
+                });
+                continue;
+            }
+
+            if m.role == "tool"
+                && let Ok(value) = serde_json::from_str::<serde_json::Value>(&m.content)
+            {
+                let tool_call_id = value
+                    .get("tool_call_id")
+                    .and_then(serde_json::Value::as_str)
+                    .map(ToString::to_string);
+                let raw_text = value
+                    .get("content")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or(&m.content);
+                // Relocate image markers out of tool messages into a follow-up user
+                // message so OpenRouter vision models receive image_url parts (#12780).
+                let (cleaned_text, image_refs) = multimodal::parse_image_markers(raw_text);
+                let valid_images: Vec<String> = image_refs
+                    .into_iter()
+                    .filter(|r| r.starts_with("data:image/") || r.starts_with("https://"))
+                    .collect();
+                let tool_text = if valid_images.is_empty() {
+                    raw_text.to_string()
+                } else {
+                    pending_tool_images.extend(valid_images);
+                    if cleaned_text.trim().is_empty() {
+                        "[image attached in follow-up user message]".to_string()
+                    } else {
+                        cleaned_text
+                    }
+                };
+                out.push(NativeMessage {
+                    role: "tool".to_string(),
+                    content: Some(MessageContent::Text(tool_text)),
+                    tool_call_id,
                     tool_calls: None,
                     reasoning_content: None,
-                }
-            })
-            .collect()
+                });
+                continue;
+            }
+
+            out.push(NativeMessage {
+                role: m.role.clone(),
+                content: Some(Self::to_message_content(&m.role, &m.content)),
+                tool_call_id: None,
+                tool_calls: None,
+                reasoning_content: None,
+            });
+        }
+
+        flush_tool_images(&mut out, &mut pending_tool_images);
+        out
     }
 
     fn build_chat_with_system_request(
@@ -2581,5 +2629,29 @@ mod tests {
             !finished.load(Ordering::SeqCst),
             "cancelled task must not have run its completion side effect"
         );
+    }
+
+    #[test]
+    fn convert_messages_relocates_tool_result_images_to_user_message() {
+        let messages = vec![ChatMessage::tool(
+            serde_json::json!({
+                "tool_call_id": "call_img_1",
+                "content": "Screenshot captured [IMAGE:data:image/png;base64,AAAA]"
+            })
+            .to_string(),
+        )];
+        let converted = OpenRouterModelProvider::convert_messages(&messages);
+        assert_eq!(converted.len(), 2);
+        assert_eq!(converted[0].role, "tool");
+        assert_eq!(converted[1].role, "user");
+        match converted[1].content.as_ref() {
+            Some(MessageContent::Parts(parts)) => {
+                assert!(parts.iter().any(|p| matches!(
+                    p,
+                    MessagePart::ImageUrl { image_url } if image_url.url == "data:image/png;base64,AAAA"
+                )));
+            }
+            other => panic!("expected multipart user message with relocated image, got {other:?}"),
+        }
     }
 }

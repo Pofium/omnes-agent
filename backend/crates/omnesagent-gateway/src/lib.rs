@@ -26,6 +26,7 @@ pub mod api_sop;
 pub mod api_sop_author;
 mod api_sop_webhook;
 pub mod api_upload;
+pub mod api_update;
 #[cfg(feature = "webauthn")]
 pub mod api_webauthn;
 #[cfg(any(
@@ -403,9 +404,14 @@ fn dirs_data_local() -> Option<std::path::PathBuf> {
     directories::BaseDirs::new().map(|d| d.data_local_dir().to_path_buf())
 }
 
+/// Extract the client IP from trusted reverse-proxy forwarding headers.
+///
+/// `#12114`: uses the **rightmost** valid `X-Forwarded-For` hop (the entry
+/// appended by the trusted proxy itself), preventing clients from spoofing the
+/// leftmost entry to evade rate limits.
 fn forwarded_client_ip(headers: &HeaderMap) -> Option<IpAddr> {
     if let Some(xff) = headers.get("X-Forwarded-For").and_then(|v| v.to_str().ok()) {
-        for candidate in xff.split(',') {
+        for candidate in xff.rsplit(',') {
             if let Some(ip) = parse_client_ip(candidate) {
                 return Some(ip);
             }
@@ -1965,6 +1971,10 @@ pub async fn run_gateway(
         .route("/api/v1/ast/reindex", post(api::handle_api_ast_reindex))
         .route("/api/v1/s1/status", get(api::handle_api_s1_status))
         .route("/api/v1/s1/download", post(api::handle_api_s1_download))
+        .route("/api/v1/s1/config", post(api::handle_api_s1_config))
+        .route("/api/v1/system/update/check", get(api_update::handle_api_update_check))
+        .route("/api/v1/system/update/apply", post(api_update::handle_api_update_apply))
+        .route("/api/v1/system/update/rollback", post(api_update::handle_api_update_rollback))
         // ── Editor API (BACKEND_SPEC §3.2/§9; phases F0+ of
         //    PLAN_FILE_EDITOR_ZED) ──
         .route(
@@ -4027,6 +4037,27 @@ async fn handle_admin_reload(
             })),
         ));
     };
+
+    // Validate the on-disk config.toml before tearing down the running daemon (#12779).
+    let config_path = state.config.read().config_path.clone();
+    if config_path.exists() {
+        let raw = std::fs::read_to_string(&config_path).map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": format!("Failed to read config before reload: {e}")
+                })),
+            )
+        })?;
+        if let Err(e) = toml::from_str::<omnesagent_config::schema::Config>(&raw) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": format!("Invalid config.toml on disk; reload aborted: {e}")
+                })),
+            ));
+        }
+    }
 
     ::omnesagent_log::record!(
         INFO,
@@ -6099,7 +6130,8 @@ path = "{trigger_path}"
         );
 
         let key = client_key_from_request(Some(peer), &headers, true);
-        assert_eq!(key, "198.51.100.10");
+        // `#12114`: rightmost proxy-appended hop is used, not the client-spoofable leftmost IP.
+        assert_eq!(key, "203.0.113.11");
     }
 
     #[test]

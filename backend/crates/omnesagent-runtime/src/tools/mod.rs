@@ -65,7 +65,6 @@ pub use omnesagent_tools::file_edit::FileEditTool;
 pub use omnesagent_tools::file_upload::FileUploadTool;
 pub use omnesagent_tools::file_upload_bundle::FileUploadBundleTool;
 pub use omnesagent_tools::file_write::FileWriteTool;
-pub use omnesagent_tools::gemini_cli::GeminiCliTool;
 pub use omnesagent_tools::git_forge::GitForgeTool;
 pub use omnesagent_tools::git_operations::{GitCommandBoundary, GitOperationsTool};
 pub use omnesagent_tools::glob_search::GlobSearchTool;
@@ -227,7 +226,6 @@ impl Tool for ArcToolRef {
 fn any_coding_cli_tool_enabled(root_config: &Config) -> bool {
     root_config.claude_code.enabled
         || root_config.codex_cli.enabled
-        || root_config.gemini_cli.enabled
         || root_config.opencode_cli.enabled
 }
 
@@ -1478,18 +1476,6 @@ pub fn all_tools_with_runtime(
             CodexCliTool::new_with_executor(
                 security.clone(),
                 root_config.codex_cli.clone(),
-                coding_cli_executor.clone(),
-            ),
-            security.clone(),
-        )));
-    }
-
-    // Gemini CLI delegation tool
-    if register_coding_cli_tools && root_config.gemini_cli.enabled {
-        tool_arcs.push(Arc::new(RateLimitedTool::new(
-            GeminiCliTool::new_with_executor(
-                security.clone(),
-                root_config.gemini_cli.clone(),
                 coding_cli_executor.clone(),
             ),
             security.clone(),
@@ -3415,7 +3401,7 @@ permissions = ["http_client"]
     async fn registered_coding_cli_tools_use_configured_runtime_executor() {
         type EnableCodingCli = fn(&mut Config);
 
-        let cases: [(&str, &str, EnableCodingCli); 4] = [
+        let cases: [(&str, &str, EnableCodingCli); 3] = [
             ("claude_code", "claude -p", |cfg: &mut Config| {
                 cfg.claude_code.enabled = true;
                 cfg.claude_code.timeout_secs = 5;
@@ -3423,10 +3409,6 @@ permissions = ["http_client"]
             ("codex_cli", "codex exec", |cfg: &mut Config| {
                 cfg.codex_cli.enabled = true;
                 cfg.codex_cli.timeout_secs = 5;
-            }),
-            ("gemini_cli", "gemini -p", |cfg: &mut Config| {
-                cfg.gemini_cli.enabled = true;
-                cfg.gemini_cli.timeout_secs = 5;
             }),
             ("opencode_cli", "opencode run", |cfg: &mut Config| {
                 cfg.opencode_cli.enabled = true;
@@ -3455,7 +3437,6 @@ permissions = ["http_client"]
             cfg.runtime.kind = omnesagent_config::schema::RuntimeKind::Docker;
             cfg.claude_code.enabled = false;
             cfg.codex_cli.enabled = false;
-            cfg.gemini_cli.enabled = false;
             cfg.opencode_cli.enabled = false;
             enable(&mut cfg);
             let risk = omnesagent_config::schema::RiskProfileConfig {
@@ -3547,7 +3528,6 @@ permissions = ["http_client"]
         cfg.runtime.docker.mount_workspace = false;
         cfg.claude_code.enabled = true;
         cfg.codex_cli.enabled = true;
-        cfg.gemini_cli.enabled = true;
         cfg.opencode_cli.enabled = true;
         let risk = omnesagent_config::schema::RiskProfileConfig {
             sandbox_enabled: Some(false),
@@ -3583,7 +3563,7 @@ permissions = ["http_client"]
         .tools;
         let names: Vec<&str> = tools.iter().map(|tool| tool.name()).collect();
 
-        for tool_name in ["claude_code", "codex_cli", "gemini_cli", "opencode_cli"] {
+        for tool_name in ["claude_code", "codex_cli", "opencode_cli"] {
             assert!(
                 !names.contains(&tool_name),
                 "{tool_name} must not register without runtime filesystem access"

@@ -1275,7 +1275,7 @@ mod tests {
         let mut cfg = omnesagent_config::schema::Config::default();
         let cases = [
             ("providers.models", "atomic_chat"),
-            ("providers.models", "gemini_cli"),
+            ("providers.models", "grok_cli"),
             ("providers.transcription", "local_whisper"),
         ];
 
@@ -1290,8 +1290,8 @@ mod tests {
             "created Atomic Chat alias should land in the atomic_chat provider map",
         );
         assert!(
-            cfg.providers.models.gemini_cli.contains_key("default"),
-            "created Gemini CLI alias should land in the gemini_cli provider map",
+            cfg.providers.models.grok_cli.contains_key("default"),
+            "created Grok CLI alias should land in the grok_cli provider map",
         );
         assert!(
             cfg.providers

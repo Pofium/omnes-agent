@@ -858,6 +858,11 @@ impl EmailChannel {
     }
 
     fn create_smtp_transport(&self) -> Result<SmtpTransport> {
+        if self.config.smtp_host.trim().is_empty() || self.config.from_address.trim().is_empty() {
+            anyhow::bail!(
+                "Email channel is configured in inbound-only mode (smtp_host or from_address is empty)"
+            );
+        }
         let creds = self.smtp_credentials();
         let transport = if self.config.smtp_tls {
             SmtpTransport::relay(&self.config.smtp_host)?
@@ -1018,6 +1023,10 @@ impl Channel for EmailChannel {
 
     fn name(&self) -> &str {
         "email"
+    }
+
+    fn supports_outbound_send(&self) -> bool {
+        !self.config.smtp_host.trim().is_empty() && !self.config.from_address.trim().is_empty()
     }
 
     async fn send(&self, message: &SendMessage) -> Result<()> {

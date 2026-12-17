@@ -492,6 +492,16 @@ pub(crate) fn default_forbidden_paths() -> Vec<String> {
         "~/.ssh".into(),
         "~/.gnupg".into(),
         "~/.aws".into(),
+        "~/.kube".into(),
+        "~/.docker".into(),
+        "~/.npmrc".into(),
+        "~/.netrc".into(),
+        "~/.pypirc".into(),
+        "~/.git-credentials".into(),
+        "~/.pgpass".into(),
+        "~/.my.cnf".into(),
+        "~/.local/share/keyrings".into(),
+        "~/Library/Keychains".into(),
         "~/.config".into(),
     ]
 }
@@ -508,6 +518,13 @@ pub(crate) fn default_forbidden_paths() -> Vec<String> {
         "~/.ssh".into(),
         "~/.gnupg".into(),
         "~/.aws".into(),
+        "~/.kube".into(),
+        "~/.docker".into(),
+        "~/.npmrc".into(),
+        "~/.netrc".into(),
+        "~/.pypirc".into(),
+        "~/.git-credentials".into(),
+        "~/.pgpass".into(),
         "~/.config".into(),
     ]
 }

@@ -19,8 +19,17 @@ use omnesagent_api::channel::{
 /// the oneshot when an `approval_response` frame arrives.
 pub type PendingApprovals = Arc<Mutex<HashMap<String, oneshot::Sender<ChannelApprovalResponse>>>>;
 
+/// Shared map keyed by `request_id` for interactive `ask_user` / `escalate_to_human`
+/// prompts over `/ws/chat` (#12886, #11815). `None` denotes an explicit dismiss/cancel.
+pub type PendingAskUsers = Arc<Mutex<HashMap<String, oneshot::Sender<Option<String>>>>>;
+
 /// Construct an empty pending-approvals registry for a fresh connection.
 pub fn new_pending_approvals() -> PendingApprovals {
+    Arc::new(Mutex::new(HashMap::new()))
+}
+
+/// Construct an empty pending-ask-user registry for a fresh connection.
+pub fn new_pending_ask_users() -> PendingAskUsers {
     Arc::new(Mutex::new(HashMap::new()))
 }
 
@@ -30,6 +39,7 @@ pub fn new_pending_approvals() -> PendingApprovals {
 pub struct WsApprovalChannel {
     event_tx: mpsc::Sender<TurnEvent>,
     pending: PendingApprovals,
+    pending_ask_users: Option<PendingAskUsers>,
     timeout: Duration,
 }
 
@@ -42,8 +52,15 @@ impl WsApprovalChannel {
         Self {
             event_tx,
             pending,
+            pending_ask_users: None,
             timeout,
         }
+    }
+
+    /// Enable interactive `ask_user` / `escalate_to_human` choice prompts over WS (#12886).
+    pub fn with_ask_users(mut self, pending_ask_users: PendingAskUsers) -> Self {
+        self.pending_ask_users = Some(pending_ask_users);
+        self
     }
 }
 
@@ -91,6 +108,39 @@ impl Channel for WsApprovalChannel {
         false
     }
 
+    async fn request_choice(
+        &self,
+        question: &str,
+        choices: &[String],
+        timeout: Duration,
+    ) -> anyhow::Result<Option<String>> {
+        let Some(ref pending_ask_users) = self.pending_ask_users else {
+            return Ok(None);
+        };
+        let request_id = Uuid::new_v4().to_string();
+        let (tx, rx) = oneshot::channel();
+        pending_ask_users.lock().insert(request_id.clone(), tx);
+
+        let event = TurnEvent::AskUser {
+            request_id: request_id.clone(),
+            prompt: question.to_string(),
+            options: choices.to_vec(),
+            timeout_secs: timeout.as_secs(),
+        };
+        if self.event_tx.send(event).await.is_err() {
+            pending_ask_users.lock().remove(&request_id);
+            return Ok(None);
+        }
+
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(answer)) => Ok(answer),
+            Ok(Err(_)) | Err(_) => {
+                pending_ask_users.lock().remove(&request_id);
+                Ok(None)
+            }
+        }
+    }
+
     /// Delegates to [`Self::request_approval_attributed`] and drops the
     /// provenance, so the prompt/timeout logic lives in exactly one place.
     async fn request_approval(
@@ -117,6 +167,10 @@ impl Channel for WsApprovalChannel {
             request_id: request_id.clone(),
             tool_name: request.tool_name.clone(),
             arguments_summary: request.arguments_summary.clone(),
+            arguments: request
+                .raw_arguments
+                .as_ref()
+                .map(redact_approval_arguments),
             timeout_secs: self.timeout.as_secs(),
         };
         if self.event_tx.send(event).await.is_err() {
@@ -152,6 +206,56 @@ impl Channel for WsApprovalChannel {
                 )))
             }
         }
+    }
+}
+
+/// Recursively redact secret keys and token-like values in tool call arguments
+/// before emitting an `approval_request` WebSocket frame (#12883).
+pub(crate) fn redact_approval_arguments(value: &serde_json::Value) -> serde_json::Value {
+    const SENSITIVE_KEYS: &[&str] = &[
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "api_key",
+        "apikey",
+        "authorization",
+        "cookie",
+        "credential",
+        "private_key",
+        "access_key",
+    ];
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (k, v) in map {
+                let lower = k.to_ascii_lowercase();
+                if SENSITIVE_KEYS.iter().any(|s| lower.contains(s)) {
+                    out.insert(k.clone(), serde_json::Value::String("[REDACTED]".to_string()));
+                } else {
+                    out.insert(k.clone(), redact_approval_arguments(v));
+                }
+            }
+            serde_json::Value::Object(out)
+        }
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(redact_approval_arguments).collect())
+        }
+        serde_json::Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.starts_with("sk-")
+                || trimmed.starts_with("ghp_")
+                || trimmed.starts_with("gho_")
+                || trimmed.starts_with("AIza")
+                || trimmed.starts_with("Bearer ")
+                || trimmed.starts_with("bearer ")
+            {
+                serde_json::Value::String("[REDACTED]".to_string())
+            } else {
+                serde_json::Value::String(s.clone())
+            }
+        }
+        other => other.clone(),
     }
 }
 

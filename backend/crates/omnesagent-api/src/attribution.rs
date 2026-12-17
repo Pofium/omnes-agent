@@ -252,7 +252,6 @@ pub enum ModelProviderKind {
     Bedrock,
     Ollama,
     Gemini,
-    GeminiCli,
     GrokCli,
     GoogleAi,
     Mistral,

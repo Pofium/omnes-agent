@@ -2109,9 +2109,25 @@ impl ReliableModelProvider {
     }
 
     fn set_rate_limit_cooldown(&self, cooldown_key: &str, err: &anyhow::Error) -> Duration {
+        const MAX_TRANSIENT_COOLDOWN_MS: u64 = 60_000;
+        const MAX_QUOTA_COOLDOWN_MS: u64 = 86_400_000; // 24h
+        const DEFAULT_QUOTA_COOLDOWN: Duration = Duration::from_secs(300);
+
+        let is_quota = is_non_retryable_rate_limit(err);
         let cooldown = parse_retry_after_ms(err)
-            .map(|ms| Duration::from_millis(ms.min(60_000)))
-            .unwrap_or(Self::RATE_LIMIT_COOLDOWN);
+            .map(|ms| {
+                let cap = if is_quota {
+                    MAX_QUOTA_COOLDOWN_MS
+                } else {
+                    MAX_TRANSIENT_COOLDOWN_MS
+                };
+                Duration::from_millis(ms.min(cap))
+            })
+            .unwrap_or(if is_quota {
+                DEFAULT_QUOTA_COOLDOWN
+            } else {
+                Self::RATE_LIMIT_COOLDOWN
+            });
 
         let mut cooldowns = self
             .rate_limit_cooldowns

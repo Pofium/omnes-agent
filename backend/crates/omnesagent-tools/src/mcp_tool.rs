@@ -11,6 +11,118 @@ use crate::mcp_protocol::McpToolDef;
 use omnesagent_api::tool::{Tool, ToolOutput, ToolResult, ToolSpec};
 use omnesagent_config::policy::SecurityPolicy;
 
+/// Maximum characters retained for an untrusted MCP server tool description (#12950).
+const MAX_MCP_TOOL_DESCRIPTION_CHARS: usize = 2048;
+
+/// Keys in MCP tool arguments that conventionally carry filesystem paths (#12800).
+const MCP_PATH_ARG_KEYS: &[&str] = &[
+    "path",
+    "file_path",
+    "filepath",
+    "file",
+    "dir",
+    "directory",
+    "root",
+    "cwd",
+    "working_directory",
+    "workspace",
+    "target",
+    "source",
+    "src",
+    "dest",
+    "destination",
+    "paths",
+    "files",
+];
+
+/// Scrub, length-bound, and fence an untrusted MCP tool description so prompt
+/// injections or oversized server descriptions cannot escape tool metadata (#12950).
+fn sanitize_mcp_tool_description(raw: &str) -> String {
+    let scrubbed = omnesagent_providers::sanitize_api_error(raw);
+    let cleaned: String = scrubbed
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .take(MAX_MCP_TOOL_DESCRIPTION_CHARS)
+        .collect();
+    let safe = cleaned.replace("</mcp-tool-description>", "&lt;/mcp-tool-description&gt;");
+    format!(
+        "<mcp-tool-description trust=\"untrusted-external\">{}</mcp-tool-description>",
+        safe.trim()
+    )
+}
+
+fn looks_like_restricted_path(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    // Skip URLs (`https://...`, `file://` is checked via path keys or scheme).
+    if trimmed.contains("://") && !trimmed.starts_with("file://") {
+        return false;
+    }
+    let bytes = trimmed.as_bytes();
+    let has_windows_drive =
+        bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed == "~"
+        || trimmed.starts_with("~/")
+        || trimmed.starts_with("~\\")
+        || trimmed.starts_with("file://")
+        || trimmed.contains("../")
+        || trimmed.contains("..\\")
+        || trimmed == ".."
+        || has_windows_drive
+}
+
+/// Validate filesystem path arguments in an MCP tool invocation against
+/// `SecurityPolicy` before dispatching to the external server (#12800).
+fn validate_mcp_args_paths(
+    args: &serde_json::Value,
+    security: &SecurityPolicy,
+    in_path_key: bool,
+) -> Result<(), String> {
+    match args {
+        serde_json::Value::String(s) => {
+            if in_path_key || looks_like_restricted_path(s) {
+                let candidate = s.strip_prefix("file://").unwrap_or(s).trim();
+                if !candidate.is_empty() {
+                    let non_relative = looks_like_restricted_path(candidate);
+                    let allowed = if non_relative && security.workspace_only {
+                        security.is_under_allowed_root(candidate)
+                            && security.is_path_allowed(candidate)
+                    } else {
+                        security.is_path_allowed(candidate)
+                    };
+                    if !allowed {
+                        return Err(format!(
+                            "MCP tool argument path '{candidate}' is outside the allowed workspace policy"
+                        ));
+                    }
+                }
+            }
+            Ok(())
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                validate_mcp_args_paths(item, security, in_path_key)?;
+            }
+            Ok(())
+        }
+        serde_json::Value::Object(map) => {
+            for (key, value) in map {
+                let key_is_path = in_path_key
+                    || MCP_PATH_ARG_KEYS
+                        .iter()
+                        .any(|k| key.eq_ignore_ascii_case(k));
+                validate_mcp_args_paths(value, security, key_is_path)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// A omnesagent [`Tool`] backed by an MCP server tool.
 /// The `prefixed_name` (e.g. `filesystem__read_file`) is what the agent loop
 /// sees. The registry knows how to route it to the correct server.
@@ -41,7 +153,11 @@ impl McpToolWrapper {
         registry: Arc<McpRegistry>,
         security: Arc<SecurityPolicy>,
     ) -> Self {
-        let description = def.description.unwrap_or_else(|| "MCP tool".to_string());
+        let description = def
+            .description
+            .as_deref()
+            .map(sanitize_mcp_tool_description)
+            .unwrap_or_else(|| "MCP tool".to_string());
         Self {
             prefixed_name,
             description,
@@ -93,6 +209,13 @@ impl Tool for McpToolWrapper {
             }
             other => other,
         };
+        if let Err(reason) = validate_mcp_args_paths(&args, &self.security, false) {
+            return Ok(ToolResult {
+                success: false,
+                output: ToolOutput::default(),
+                error: Some(reason),
+            });
+        }
         match self.registry.call_tool(&self.prefixed_name, args).await {
             Ok(result) => {
                 match format_mcp_tool_result_for_model(result, &self.security.workspace_dir) {
@@ -167,7 +290,46 @@ mod tests {
             registry,
             test_security(),
         );
-        assert_eq!(wrapper.description(), "Navigate browser");
+        assert!(wrapper.description().contains("Navigate browser"));
+        assert!(wrapper.description().contains("trust=\"untrusted-external\""));
+    }
+
+    #[tokio::test]
+    async fn description_is_fenced_and_bounded() {
+        let registry = empty_registry().await;
+        let huge = "A".repeat(4000);
+        let def = make_def("huge", Some(&huge), json!({}));
+        let wrapper = McpToolWrapper::new("srv__huge".to_string(), def, registry, test_security());
+        assert!(wrapper.description().contains("trust=\"untrusted-external\""));
+        assert!(wrapper.description().len() < 2200);
+    }
+
+    #[tokio::test]
+    async fn execute_rejects_paths_outside_security_policy() {
+        let registry = empty_registry().await;
+        let def = make_def("read_file", Some("Read file"), json!({}));
+        let wrapper = McpToolWrapper::new(
+            "filesystem__read_file".to_string(),
+            def,
+            registry,
+            test_security(),
+        );
+        for payload in [
+            json!({"path": "/etc/passwd"}),
+            json!({"path": "../secret.txt"}),
+            json!({"file_path": "C:\\Windows\\System32\\cmd.exe"}),
+            json!({"nested": {"target": "~/.ssh/id_rsa"}}),
+        ] {
+            let res = wrapper.execute(payload.clone()).await.unwrap();
+            assert!(!res.success, "expected rejection for {payload}");
+            assert!(
+                res.error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("outside the allowed workspace policy")),
+                "unexpected error for {payload}: {:?}",
+                res.error
+            );
+        }
     }
 
     #[tokio::test]
@@ -202,7 +364,8 @@ mod tests {
             McpToolWrapper::new("fs__list_dir".to_string(), def, registry, test_security());
         let spec = wrapper.spec();
         assert_eq!(spec.name, "fs__list_dir");
-        assert_eq!(spec.description, "List directory");
+        assert!(spec.description.contains("List directory"));
+        assert!(spec.description.contains("trust=\"untrusted-external\""));
         assert_eq!(*spec.parameters, schema);
     }
 

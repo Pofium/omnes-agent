@@ -107,6 +107,13 @@ class DesktopTaskWorkspaceController extends GetxController with WidgetsBindingO
   final maxTokens = 128000.obs;
   final estimatedCost = 0.0.obs;
 
+  // System One (Laya), RateLimitWatchdog & Vim Mode state (SPEC-omnes-roadmap-v1 Module 2)
+  final systemOneState = const SystemOneState().obs;
+  final rateLimitActive = false.obs;
+  final rateLimitProvider = ''.obs;
+  final rateLimitMessage = ''.obs;
+  final vimModeEnabled = false.obs;
+
   // DeepSeek / OmnesAgent Harness state
   final trajectorySteps = <TrajectoryStep>[].obs;
   final currentContextBudget = Rxn<ContextBudgetSnapshot>();
@@ -170,6 +177,7 @@ class DesktopTaskWorkspaceController extends GetxController with WidgetsBindingO
 
   final messages = <ChatMessage>[].obs;
   final pendingApprovals = <Map<String, dynamic>>[].obs;
+  final pendingQuestions = <Map<String, dynamic>>[].obs;
   final runTimelineSteps = <Map<String, dynamic>>[].obs;
 
   // Multi-session repository
@@ -1268,9 +1276,25 @@ class DesktopTaskWorkspaceController extends GetxController with WidgetsBindingO
         'request_id': frame.requestId,
         'tool_name': frame.toolName,
         'arguments_summary': frame.argumentsSummary,
+        'arguments': frame.arguments,
         'timeout_secs': frame.timeoutSecs,
       });
       _scrollToBottom();
+    } else if (frame is AskUserFrame) {
+      pendingQuestions.add({
+        'request_id': frame.requestId,
+        'prompt': frame.prompt,
+        'options': frame.options,
+        'timeout_secs': frame.timeoutSecs,
+      });
+      _scrollToBottom();
+    } else if (frame is SessionTitleUpdatedFrame) {
+      final targetId = frame.sessionId.isNotEmpty ? frame.sessionId : activeSessionId.value;
+      final session = sessions[targetId];
+      if (session != null && frame.title.isNotEmpty) {
+        session.title = frame.title;
+        sessions.refresh();
+      }
     } else if (frame is ErrorFrame) {
       if (messages.isNotEmpty && messages.last.isStreaming) {
         messages.last.isStreaming = false;
@@ -1323,6 +1347,12 @@ class DesktopTaskWorkspaceController extends GetxController with WidgetsBindingO
         messages.refresh();
       }
     } else if (frame is S1EventFrame) {
+      systemOneState.value = systemOneState.value.copyWith(
+        status: frame.status,
+        ready: frame.ready,
+        model: frame.model ?? systemOneState.value.model,
+        progress: frame.downloadProgress ?? systemOneState.value.progress,
+      );
       runTimelineSteps.add({
         'id': 's1_${DateTime.now().millisecondsSinceEpoch}',
         'name': 's1: ${frame.status}',
@@ -1330,6 +1360,26 @@ class DesktopTaskWorkspaceController extends GetxController with WidgetsBindingO
         'status': 'completed',
       });
       runTimelineSteps.refresh();
+    } else if (frame is SubagentSpawnFrame) {
+      if (frame.sessionId.isNotEmpty) {
+        final parent = sessions[frame.parentId];
+        sessions[frame.sessionId] = TaskSession(
+          id: frame.sessionId,
+          title: frame.title ?? '${frame.role} (${frame.sessionId})',
+          group: parent?.group ?? 'Разное',
+          project: parent?.project,
+          projectPath: parent?.projectPath,
+          parentId: frame.parentId,
+          subAgentStatus: SubAgentStatus.working,
+        );
+        sessions.refresh();
+      }
+    } else if (frame is SubagentStatusChangedFrame) {
+      final child = sessions[frame.sessionId];
+      if (child != null) {
+        child.subAgentStatus = SubAgentStatus.tryParse(frame.status) ?? SubAgentStatus.working;
+        sessions.refresh();
+      }
     }
   }
 
@@ -2475,6 +2525,48 @@ $goalsText
     queuedPrompt.value = null;
   }
 
+  /// Injects queued clarification into the active run without aborting it (Steer Current Step).
+  void steerQueuedPrompt() {
+    final prompt = queuedPrompt.value;
+    if (prompt == null || prompt.trim().isEmpty) return;
+    queuedPrompt.value = null;
+    if (!streamCoordinator.sendSteer(prompt)) {
+      sendMessage(prompt);
+    }
+  }
+
+  /// Refreshes System One (Laya) runtime status from GET /api/v1/s1/status.
+  Future<void> refreshSystemOneStatus() async {
+    final data = await httpClient.getS1Status();
+    if (data != null) {
+      systemOneState.value = SystemOneState.fromJson(data);
+    }
+  }
+
+  /// Triggers background download of System One (Laya) weights via POST /api/v1/s1/download.
+  Future<bool> startSystemOneDownload() async {
+    systemOneState.value = systemOneState.value.copyWith(status: 'downloading', progress: 0.05);
+    final ok = await httpClient.downloadS1Model();
+    if (!ok) {
+      systemOneState.value = systemOneState.value.copyWith(status: 'error');
+    }
+    return ok;
+  }
+
+  /// Updates an individual System One feature toggle via POST /api/v1/s1/config.
+  Future<void> updateSystemOneToggle(String key, bool enabled) async {
+    final updated = Map<String, bool>.from(systemOneState.value.moduleToggles)..[key] = enabled;
+    systemOneState.value = systemOneState.value.copyWith(moduleToggles: updated);
+    await httpClient.updateS1Config({'features': updated});
+  }
+
+  /// Clears the HTTP 429 RateLimitWatchdog card.
+  void dismissRateLimitWatchdog() {
+    rateLimitActive.value = false;
+    rateLimitProvider.value = '';
+    rateLimitMessage.value = '';
+  }
+
   /// Forces immediate execution of the queued prompt by aborting active run
   void forceSendQueuedPrompt() {
     final prompt = queuedPrompt.value;
@@ -2913,6 +3005,9 @@ $goalsText
             'Error (HTTP 404): Model "$model" or endpoint not found on provider ($providerId).\nBASE_URL: $endpoint\nResponse: $errBody',
           );
         } else if (streamedResponse.statusCode == 429) {
+          rateLimitActive.value = true;
+          rateLimitProvider.value = providerId;
+          rateLimitMessage.value = errBody;
           botMessage.text = DesktopI18n.tr(
             'Превышен лимит запросов (HTTP 429): Quota exceeded / Rate limit на стороне провайдера ($providerId).\n$errBody',
             'Rate Limit Exceeded (HTTP 429): Quota exceeded / Rate limit from provider ($providerId).\n$errBody',
@@ -3400,6 +3495,28 @@ $goalsText
         streamCoordinator.sendApprovalResponse(reqId, 'deny');
       }
       pendingApprovals.removeAt(index);
+    }
+  }
+
+  void answerQuestion(int index, String answer) {
+    if (index < pendingQuestions.length) {
+      final item = pendingQuestions[index];
+      final reqId = item['request_id']?.toString() ?? '';
+      if (reqId.isNotEmpty) {
+        streamCoordinator.sendAskUserResponse(reqId, answer: answer, dismissed: false);
+      }
+      pendingQuestions.removeAt(index);
+    }
+  }
+
+  void dismissQuestion(int index) {
+    if (index < pendingQuestions.length) {
+      final item = pendingQuestions[index];
+      final reqId = item['request_id']?.toString() ?? '';
+      if (reqId.isNotEmpty) {
+        streamCoordinator.sendAskUserResponse(reqId, dismissed: true);
+      }
+      pendingQuestions.removeAt(index);
     }
   }
 

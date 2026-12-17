@@ -182,6 +182,7 @@ class DesktopTitleBar extends StatelessWidget {
           Obx(() {
             final isDark = DesktopThemeController.to.isDarkMode.value;
             return IconButton(
+              key: OmnesTestKeys.themeToggleBtn,
               tooltip: isDark ? 'Переключить на светлую тему' : 'Переключить на тёмную тему',
               icon: Icon(
                 isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,

@@ -2227,6 +2227,38 @@ pub async fn handle_api_s1_download(
     .into_response()
 }
 
+/// POST /api/v1/s1/config — acknowledge and return normalized System One runtime toggles.
+pub async fn handle_api_s1_config(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    if let Err(e) = require_auth(&state, &headers) {
+        return e.into_response();
+    }
+
+    let s1_cfg = omnesagent_s1::config::SystemOneConfig::from_env();
+    let provider = body
+        .get("provider")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{:?}", s1_cfg.provider));
+
+    Json(serde_json::json!({
+        "status": "updated",
+        "provider": provider,
+        "features": body.get("features").cloned().unwrap_or_else(|| serde_json::json!({
+            "channel_intent": s1_cfg.channel_intent_enabled,
+            "compaction": s1_cfg.compaction_enabled,
+            "memory_rerank": s1_cfg.memory_rerank_enabled,
+            "tool_gate": s1_cfg.tool_gate_enabled,
+            "router": s1_cfg.router_enabled,
+        })),
+        "updated_at": chrono::Utc::now().to_rfc3339(),
+    }))
+    .into_response()
+}
+
 // ── Session abort endpoint ────────────────────────────────────────
 
 pub async fn handle_api_session_abort(
